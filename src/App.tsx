@@ -28,7 +28,7 @@ function AppShell() {
     <div className="flex flex-col md:flex-row min-h-screen bg-brand-black text-brand-text">
       <Sidebar />
       <MobileHeader />
-      <main className="flex-1 md:ml-60 p-4 md:p-8 pb-64 md:pb-36 max-w-7xl w-full overflow-x-hidden">
+      <main className="flex-1 md:ml-60 p-4 md:p-8 pb-[calc(11.5rem+env(safe-area-inset-bottom,0px))] md:pb-36 max-w-7xl w-full overflow-x-hidden">
         <Outlet />
       </main>
       <MobileNav />

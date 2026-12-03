@@ -1773,7 +1773,7 @@ export function MusicPlayer() {
       {/* Bottom Mini Player - Apple Music Floating Card on Mobile, Docked Bar on Desktop */}
       {currentSong && (
         <div
-          className={`fixed bottom-[86px] sm:bottom-[92px] left-3 right-3 sm:left-4 sm:right-4 max-w-md mx-auto z-[80] rounded-2xl glass-dark border border-brand-border shadow-[0_12px_36px_var(--shadow-color)] px-3.5 py-2 md:bottom-0 md:left-60 md:right-0 md:max-w-none md:mx-0 md:rounded-none md:border-t md:border-x-0 md:border-b-0 md:px-4 md:py-2.5 transition-all cursor-pointer overflow-hidden md:overflow-visible ${
+          className={`fixed bottom-[calc(90px+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(96px+env(safe-area-inset-bottom,0px))] left-3 right-3 sm:left-4 sm:right-4 max-w-md mx-auto z-[999990] rounded-2xl glass-dark border border-brand-border shadow-[0_12px_36px_var(--shadow-color)] px-3.5 py-2 md:bottom-0 md:z-[80] md:left-60 md:right-0 md:max-w-none md:mx-0 md:rounded-none md:border-t md:border-x-0 md:border-b-0 md:px-4 md:py-2.5 transition-all cursor-pointer overflow-hidden md:overflow-visible ${
             isExpanded ? 'hidden md:block' : ''
           }`}
           onClick={(e) => {

@@ -20,7 +20,7 @@ export function MobileNav() {
   return (
     <nav
       className="md:hidden fixed left-3.5 right-3.5 max-w-md mx-auto z-[999999] select-none transition-all duration-300"
-      style={{ bottom: 'max(1.5rem, calc(1rem + env(safe-area-inset-bottom, 0px)))' }}
+      style={{ bottom: 'max(0.75rem, calc(0.5rem + env(safe-area-inset-bottom, 0px)))' }}
     >
       {/* Apple Music Floating Pill Dock with Frosted Blur */}
       <div

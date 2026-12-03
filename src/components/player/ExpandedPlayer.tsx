@@ -182,7 +182,13 @@ export function ExpandedPlayer({ audioRef, onSeek, onTogglePlay }: ExpandedPlaye
       />
 
       {/* Main Apple Music Container */}
-      <div className="relative z-10 flex flex-col h-full max-w-md mx-auto w-full px-6 pt-2 pb-12 sm:pb-8 justify-between">
+      <div
+        className="relative z-10 flex flex-col h-full max-w-md mx-auto w-full px-6 justify-between"
+        style={{
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0.75rem))',
+          paddingBottom: 'max(2rem, calc(1rem + env(safe-area-inset-bottom, 0px)))',
+        }}
+      >
         
         {/* Top iOS Drag Handle & Navigation */}
         <div>
