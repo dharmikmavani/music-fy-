@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="description" content="Music-fy — Audiophile Personal Cloud Music Streaming" />
+    
+    <!-- PWA & Mobile Web App -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Music-fy" />
+    <meta name="application-name" content="Music-fy" />
+    <meta name="msapplication-TileColor" content="#fa2d48" />
+    
+    <!-- Open Graph & Social Cards (Replaces Netlify default preview with our brand logo) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Music-fy" />
+    <meta property="og:title" content="Music-fy — Lossless Cloud Music" />
+    <meta property="og:description" content="Personal Audiophile Cloud Music Streaming in 320 Kbps Studio Lossless" />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Music-fy — Lossless Cloud Music" />
+    <meta name="twitter:description" content="Personal Audiophile Cloud Music Streaming in 320 Kbps Studio Lossless" />
+    <meta name="twitter:image" content="/og-image.png" />
+
+    <!-- Icons & Favicons (Prevents Netlify fallback icon on Add to Home Screen) -->
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+    
+    <!-- Apple Touch Icons (iOS Safari & Android Chrome Add to Home Screen) -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon-precomposed" href="/apple-touch-icon.png" />
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+    <!-- Netlify Badge Suppression & Protection -->
+    <style>
+      /* Completely eliminate Netlify injected badges, drawer, and promotional floating elements */
+      #netlify-toolbar-host,
+      netlify-drawer,
+      netlify-feedback,
+      netlify-cdp,
+      netlify-watcher,
+      #netlify-drawer,
+      .netlify-drawer,
+      #netlify-badge,
+      .netlify-badge,
+      [data-netlify-drawer],
+      [data-netlify-badge],
+      [class*="netlify"],
+      [id*="netlify"],
+      [aria-label*="Netlify" i],
+      [title*="Netlify" i],
+      iframe[src*="netlify"],
+      a[href*="netlify.com"] {
+        display: none !important;
+        visibility: hidden !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+        position: fixed !important;
+        top: -99999px !important;
+        left: -99999px !important;
+        height: 0 !important;
+        width: 0 !important;
+        z-index: -999999 !important;
+      }
+    </style>
+    <script>
+      // Clean, safe suppression: ONLY target Netlify elements outside #root
+      (function () {
+        function removeNetlifyBadge() {
+          try {
+            var direct = document.querySelectorAll(
+              '#netlify-toolbar-host, netlify-drawer, netlify-feedback, netlify-cdp, netlify-watcher, #netlify-drawer, .netlify-drawer, #netlify-badge, .netlify-badge, [data-netlify-drawer], [data-netlify-badge], [class*="netlify"], [id*="netlify"], iframe[src*="netlify"], a[href*="netlify.com"]'
+            );
+            direct.forEach(function (el) {
+              if (el && el.id !== 'root' && !el.closest('#root')) {
+                el.style.setProperty('display', 'none', 'important');
+                el.style.setProperty('visibility', 'hidden', 'important');
+                try { el.remove(); } catch (err) {}
+              }
+            });
+
+            // Target any body-level container holding 'Powered by Netlify'
+            var bodyChildren = document.body ? document.body.children : [];
+            for (var i = 0; i < bodyChildren.length; i++) {
+              var child = bodyChildren[i];
+              if (child && child.id !== 'root' && child.textContent && child.textContent.indexOf('Powered by Netlify') !== -1) {
+                child.style.setProperty('display', 'none', 'important');
+                try { child.remove(); } catch (err) {}
+              }
+            }
+          } catch (e) {}
+        }
+
+        if (typeof window !== 'undefined') {
+          removeNetlifyBadge();
+          window.addEventListener('DOMContentLoaded', removeNetlifyBadge);
+          window.addEventListener('load', removeNetlifyBadge);
+          if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(removeNetlifyBadge);
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+          }
+        }
+      })();
+    </script>
+    
+    <title>Music-fy — Personal Cloud Streaming</title>
+  </head>
+  <body class="bg-brand-black text-brand-text select-none">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

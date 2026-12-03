@@ -1,0 +1,563 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Completely suppress any Netlify injected floating badges or drawer */
+netlify-drawer,
+netlify-feedback,
+netlify-cdp,
+netlify-watcher,
+#netlify-toolbar-host,
+#netlify-drawer,
+.netlify-drawer,
+#netlify-badge,
+.netlify-badge,
+[data-netlify-drawer],
+[data-netlify-badge],
+iframe[src*="netlify"],
+a[href*="netlify.com"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  position: fixed !important;
+  top: -99999px !important;
+  left: -99999px !important;
+  height: 0 !important;
+  width: 0 !important;
+  z-index: -999999 !important;
+}
+
+/* =======================================================
+ * Apple Music Semantic Dark & Light Theme Variables
+ * ======================================================= */
+
+:root, html.dark {
+  --bg-main: #000000;
+  --bg-surface: #0e0e11;
+  --bg-card: rgba(28, 28, 32, 0.75);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --text-main: #ffffff;
+  --text-subtle: #92929e;
+  --glass-bg: rgba(24, 24, 28, 0.75);
+  --glass-dark-bg: rgba(14, 14, 16, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --shadow-color: rgba(0, 0, 0, 0.55);
+  --shadow-player: rgba(0, 0, 0, 0.9);
+  --slider-track: rgba(255, 255, 255, 0.16);
+  --slider-thumb: #ffffff;
+}
+
+html.light {
+  --bg-main: #f5f5f7;
+  --bg-surface: #ffffff;
+  --bg-card: rgba(255, 255, 255, 0.88);
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --text-main: #1d1d1f;
+  --text-subtle: #6e6e73;
+  --glass-bg: rgba(255, 255, 255, 0.82);
+  --glass-dark-bg: rgba(255, 255, 255, 0.94);
+  --glass-border: rgba(0, 0, 0, 0.08);
+  --shadow-color: rgba(0, 0, 0, 0.07);
+  --shadow-player: rgba(0, 0, 0, 0.12);
+  --slider-track: rgba(0, 0, 0, 0.12);
+  --slider-thumb: #1d1d1f;
+}
+
+/* Dark frosted scrim overlays always use bright white slider controls */
+[data-scrim],
+[data-theme-scrim] {
+  --slider-track: rgba(255, 255, 255, 0.22);
+  --slider-thumb: #ffffff;
+}
+
+/* =======================================================
+ * Global Light & Dark Mode Compatibility Rules
+ * ======================================================= */
+
+html.light body {
+  background-color: #f5f5f7 !important;
+  color: #1d1d1f !important;
+}
+
+html.light main {
+  color: #1d1d1f !important;
+}
+
+/* Glass surfaces adapt in light mode */
+html.light .glass,
+html.light .glass-card {
+  background: rgba(255, 255, 255, 0.82) !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.05) !important;
+}
+
+html.light .glass-dark {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+}
+
+/* =======================================================
+ * Scrim, Image Overlays & Dark Cards (ALWAYS Crisp White)
+ * Never override elements with explicit dark text or inside white/amber buttons
+ * ======================================================= */
+[data-scrim],
+[data-scrim] *:not(.text-black):not(.text-black *):not([class*="text-black"]):not([class*="bg-white"] *):not(button[class*="bg-white"] *),
+[data-theme-scrim],
+[data-theme-scrim] *:not(.text-black):not(.text-black *):not([class*="text-black"]):not([class*="bg-white"] *):not(button[class*="bg-white"] *),
+.text-contrast-white,
+.text-contrast-white *:not(.text-black):not(.text-black *):not([class*="text-black"]):not([class*="bg-white"] *):not(button[class*="bg-white"] *) {
+  color: #ffffff !important;
+}
+
+/* Explicit black text / icons inside white buttons always remain solid black */
+.text-black,
+.text-black *,
+button[class*="bg-white"] svg,
+button[class*="bg-white"] svg path {
+  color: #000000 !important;
+  fill: #000000 !important;
+}
+
+[data-scrim] .text-scrim-muted,
+[data-theme-scrim] .text-scrim-muted,
+.text-contrast-white .text-scrim-muted {
+  color: rgba(255, 255, 255, 0.75) !important;
+}
+
+/* Headings and body text adapt in light mode ONLY outside scrims */
+html.light h1:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *):not([class*="text-[#fa2d48]"]):not([class*="text-amber-"]):not([class*="text-accent-gradient"]):not(button *),
+html.light h2:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *):not([class*="text-[#fa2d48]"]):not([class*="text-amber-"]):not(button *),
+html.light h3:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *):not([class*="text-[#fa2d48]"]):not([class*="text-amber-"]):not(button *),
+html.light p.text-white:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light h1.text-white:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light h2.text-white:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light h3.text-white:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light span.text-white:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *):not([class*="bg-"]):not(button *):not(a[class*="bg-"] *),
+html.light div.text-white:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *):not([class*="bg-"]):not(button *):not(a[class*="bg-"] *) {
+  color: #1d1d1f !important;
+}
+
+/* Muted text in light mode outside scrims */
+html.light p.text-white\/40:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light p.text-white\/50:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light p.text-white\/60:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light p.text-white\/70:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light span.text-white\/40:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light span.text-white\/50:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light span.text-white\/60:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light span.text-white\/70:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light div.text-white\/50:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *),
+html.light div.text-white\/60:not([data-scrim] *):not([data-theme-scrim] *):not(.text-contrast-white *) {
+  color: #6e6e73 !important;
+}
+
+/* Translucent surfaces in light mode */
+html.light .bg-white\/\[0\.02\],
+html.light .bg-white\/\[0\.03\],
+html.light .bg-white\/\[0\.04\],
+html.light .bg-white\/\[0\.06\],
+html.light .bg-white\/\[0\.08\],
+html.light .bg-white\/5,
+html.light .bg-white\/10 {
+  background-color: rgba(0, 0, 0, 0.04) !important;
+}
+
+html.light .hover\:bg-white\/\[0\.06\]:hover,
+html.light .hover\:bg-white\/\[0\.08\]:hover,
+html.light .hover\:bg-white\/\[0\.09\]:hover,
+html.light .hover\:bg-white\/\[0\.12\]:hover,
+html.light .hover\:bg-white\/\[0\.14\]:hover,
+html.light .hover\:bg-white\/5:hover,
+html.light .hover\:bg-white\/10:hover,
+html.light .hover\:bg-white\/15:hover {
+  background-color: rgba(0, 0, 0, 0.07) !important;
+}
+
+/* Light mode borders */
+html.light .border-white\/5,
+html.light .border-white\/10,
+html.light .border-white\/15,
+html.light .border-white\/20,
+html.light .border-white\/\[0\.04\],
+html.light .border-white\/\[0\.08\],
+html.light .border-white\/\[0\.1\],
+html.light .border-white\/\[0\.12\] {
+  border-color: rgba(0, 0, 0, 0.09) !important;
+}
+
+html.light .divide-white\/5 > :not([hidden]) ~ :not([hidden]),
+html.light .divide-white\/\[0\.04\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(0, 0, 0, 0.06) !important;
+}
+
+/* Input fields in light mode */
+html.light input:not([type="checkbox"]):not([type="range"]):not([type="radio"]),
+html.light select,
+html.light textarea {
+  background-color: #ffffff !important;
+  color: #1d1d1f !important;
+  border-color: rgba(0, 0, 0, 0.14) !important;
+}
+
+html.light input::placeholder {
+  color: #8e8e93 !important;
+}
+
+/* Solid accent buttons maintain crisp white text */
+button[class*="bg-[#fa2d48]"],
+button[class*="from-[#fa2d48]"],
+a[class*="bg-[#fa2d48]"],
+a[class*="from-[#fa2d48]"],
+button[class*="bg-[#fa2d48]"] *,
+button[class*="from-[#fa2d48]"] *,
+a[class*="bg-[#fa2d48]"] *,
+a[class*="from-[#fa2d48]"] * {
+  color: #ffffff !important;
+}
+
+/* Explicit Dark Mode rules */
+html.dark body {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg-main);
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* Custom Apple iOS slim scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(146, 146, 158, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(250, 45, 72, 0.6);
+}
+
+/* Apple Music Frosted Glassmorphism (battery-friendly blur radii) */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 8px 32px var(--shadow-color);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.glass-dark {
+  background: var(--glass-dark-bg);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 8px 28px var(--shadow-color);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+/* Apple Music vibrant text gradient */
+.text-gold-gradient,
+.text-accent-gradient {
+  background: linear-gradient(135deg, var(--text-main) 0%, #fa2d48 45%, #fb5870 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* =======================================================
+ * Dynamic Island & Android Notch Animated Equalizer Wave
+ * ======================================================= */
+@keyframes dynamicWaveform {
+  0%, 100% {
+    transform: scaleY(0.25);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-wave-1 {
+  animation: dynamicWaveform 1.1s ease-in-out infinite;
+  transform-origin: bottom;
+}
+.animate-wave-2 {
+  animation: dynamicWaveform 1.4s ease-in-out infinite 0.2s;
+  transform-origin: bottom;
+}
+.animate-wave-3 {
+  animation: dynamicWaveform 0.9s ease-in-out infinite 0.4s;
+  transform-origin: bottom;
+}
+.animate-wave-4 {
+  animation: dynamicWaveform 1.2s ease-in-out infinite 0.15s;
+  transform-origin: bottom;
+}
+.animate-wave-5 {
+  animation: dynamicWaveform 1.05s ease-in-out infinite 0.3s;
+  transform-origin: bottom;
+}
+
+/* Apple Music Precision Range Sliders */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-track {
+  background: var(--slider-track);
+  height: 4px;
+  border-radius: 9999px;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  width: 14px;
+  border-radius: 50%;
+  background: var(--slider-thumb);
+  margin-top: -5px;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+  box-shadow: 0 0 14px rgba(250, 45, 72, 0.7);
+}
+input[type="range"]::-moz-range-track {
+  background: var(--slider-track);
+  height: 4px;
+  border-radius: 9999px;
+}
+input[type="range"]::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border-radius: 50%;
+  background: var(--slider-thumb);
+  border: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* Transitions */
+.transition-all-smooth {
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Audio visualizer bars */
+.viz-bar {
+  animation: waveform 1.2s ease-in-out infinite;
+}
+.viz-bar:nth-child(2) { animation-delay: 0.1s; }
+.viz-bar:nth-child(3) { animation-delay: 0.2s; }
+.viz-bar:nth-child(4) { animation-delay: 0.3s; }
+.viz-bar:nth-child(5) { animation-delay: 0.4s; }
+.viz-bar:nth-child(6) { animation-delay: 0.2s; }
+.viz-bar:nth-child(7) { animation-delay: 0.1s; }
+
+@keyframes waveform {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+/* Loading skeleton */
+.skeleton {
+  background: linear-gradient(90deg, var(--border-subtle) 25%, var(--bg-card) 50%, var(--border-subtle) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* =======================================================
+ * Apple Music Fluid Animated Background Keyframes
+ * ======================================================= */
+
+@keyframes appleFluidPoster1 {
+  0% {
+    transform: scale(1.65) translate(0%, 0%) rotate(0deg);
+  }
+  25% {
+    transform: scale(1.85) translate(4%, -3%) rotate(5deg);
+  }
+  50% {
+    transform: scale(1.7) translate(-3%, 4%) rotate(-4deg);
+  }
+  75% {
+    transform: scale(1.9) translate(3%, 3%) rotate(6deg);
+  }
+  100% {
+    transform: scale(1.65) translate(0%, 0%) rotate(0deg);
+  }
+}
+
+@keyframes appleFluidPoster2 {
+  0% {
+    transform: scale(1.8) translate(0%, 0%) rotate(0deg);
+  }
+  33% {
+    transform: scale(1.6) translate(-5%, 5%) rotate(-7deg);
+  }
+  66% {
+    transform: scale(1.95) translate(5%, -4%) rotate(6deg);
+  }
+  100% {
+    transform: scale(1.8) translate(0%, 0%) rotate(0deg);
+  }
+}
+
+.apple-fluid-poster-1 {
+  animation: appleFluidPoster1 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.apple-fluid-poster-2 {
+  animation: appleFluidPoster2 32s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes appleBlobFloat1 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate(40px, -60px) scale(1.15) rotate(15deg);
+  }
+  66% {
+    transform: translate(-30px, 40px) scale(0.92) rotate(-10deg);
+  }
+}
+
+@keyframes appleBlobFloat2 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate(-50px, 50px) scale(1.12) rotate(-20deg);
+  }
+  66% {
+    transform: translate(30px, -40px) scale(0.95) rotate(10deg);
+  }
+}
+
+@keyframes appleBlobFloat3 {
+  0%, 100% {
+    transform: translate(0px, 0px) scale(1);
+  }
+  50% {
+    transform: translate(60px, 40px) scale(1.2);
+  }
+}
+
+@keyframes appleCoverAlive {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 35px -5px rgba(250, 45, 72, 0.2);
+  }
+  50% {
+    transform: scale(1.01);
+    box-shadow: 0 28px 65px -15px rgba(0, 0, 0, 0.85), 0 0 45px -5px rgba(250, 45, 72, 0.3);
+  }
+}
+
+.apple-blob-float-1 {
+  animation: appleBlobFloat1 18s ease-in-out infinite;
+}
+
+.apple-blob-float-2 {
+  animation: appleBlobFloat2 22s ease-in-out infinite;
+}
+
+.apple-blob-float-3 {
+  animation: appleBlobFloat3 26s ease-in-out infinite;
+}
+
+.apple-cover-alive {
+  animation: appleCoverAlive 6s ease-in-out infinite;
+}
+
+.bg-radial-vignette {
+  background: radial-gradient(circle at center, transparent 35%, rgba(0, 0, 0, 0.88) 100%);
+}
+
+
+/* Apple Music Marquee Animated Scrolling Line */
+@keyframes marqueeScroll {
+  0%, 15% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee-scroll {
+  animation: marqueeScroll linear infinite;
+  will-change: transform;
+}
+
+.marquee-mask {
+  mask-image: linear-gradient(to right, transparent 0%, black 12px, black calc(100% - 16px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 12px, black calc(100% - 16px), transparent 100%);
+}
+
+/* =======================================================
+ * Netlify Badge & Snippet Suppression
+ * ======================================================= */
+a[href*="netlify.com"],
+[data-netlify-badge],
+.netlify-badge,
+#netlify-badge,
+[class*="netlify-badge"],
+[id*="netlify-badge"],
+[class*="netlify-feedback"],
+[class*="netlify-drawer"],
+iframe[src*="netlify"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  position: absolute !important;
+  top: -9999px !important;
+  left: -9999px !important;
+  height: 0 !important;
+  width: 0 !important;
+  max-height: 0 !important;
+  max-width: 0 !important;
+  z-index: -9999 !important;
+  overflow: hidden !important;
+}
