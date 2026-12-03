@@ -21,10 +21,12 @@ import { VolumeHighIcon, VolumeLowIcon } from '@hugeicons/core-free-icons'
 interface ExpandedPlayerProps {
   audioRef: RefObject<HTMLAudioElement | null>
   onSeek?: (time: number) => void
+  onSeekStart?: () => void
+  onSeekEnd?: () => void
   onTogglePlay?: (e?: any) => void
 }
 
-export function ExpandedPlayer({ audioRef, onSeek, onTogglePlay }: ExpandedPlayerProps) {
+export function ExpandedPlayer({ audioRef, onSeek, onSeekStart, onSeekEnd, onTogglePlay }: ExpandedPlayerProps) {
   const {
     currentSong, isPlaying, volume, isMuted, currentTime, duration,
     isShuffled, repeatMode, togglePlay, playNext, playPrev,
@@ -41,6 +43,10 @@ export function ExpandedPlayer({ audioRef, onSeek, onTogglePlay }: ExpandedPlaye
   const [showQueue, setShowQueue] = useState(false)
   const [showOptionsMenu, setShowOptionsMenu] = useState(false)
   const [isEditingSong, setIsEditingSong] = useState(false)
+  const [isScrubbing, setIsScrubbing] = useState(false)
+  const [scrubTime, setScrubTime] = useState(0)
+  const isScrubbingRef = React.useRef(false)
+  const latestScrubRef = React.useRef(0)
 
   // Handle Android Hardware Back Button, Gesture Swipe & Browser Back Button
   // Never stops the song when user presses Back - smoothly collapses back to mini player / Dynamic Island!
@@ -74,16 +80,47 @@ export function ExpandedPlayer({ audioRef, onSeek, onTogglePlay }: ExpandedPlaye
   if (!currentSong) return null
 
   const isFav = (favourites || []).some((f) => f?.song_id === currentSong.id)
-  const progress = duration > 0 ? (currentTime / duration) * 100 : 0
-  const remainingTime = Math.max(0, duration - currentTime)
+  const displayTime = isScrubbing ? scrubTime : currentTime
+  const progress = duration > 0 ? (displayTime / duration) * 100 : 0
+  const remainingTime = Math.max(0, duration - displayTime)
 
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const beginScrub = () => {
+    isScrubbingRef.current = true
+    latestScrubRef.current = currentTime
+    setScrubTime(currentTime)
+    setIsScrubbing(true)
+    onSeekStart?.()
+  }
+
+  const handleScrubPreview = (e: React.ChangeEvent<HTMLInputElement>) => {
     const time = parseFloat(e.target.value)
+    latestScrubRef.current = time
+    setScrubTime(time)
     setCurrentTime(time)
-    if (onSeek) {
-      onSeek(time)
-    } else if (audioRef.current) {
-      audioRef.current.currentTime = time
+    // If user clicked directly on the track (no pointer drag), commit seek immediately
+    if (!isScrubbingRef.current) {
+      if (onSeek) {
+        onSeek(time)
+      } else if (audioRef.current) {
+        audioRef.current.currentTime = time
+      }
+    }
+  }
+
+  const endScrub = (e: React.SyntheticEvent<HTMLInputElement>) => {
+    const targetVal = parseFloat((e.currentTarget as HTMLInputElement).value)
+    const finalTime = Number.isFinite(targetVal) ? targetVal : latestScrubRef.current
+    const wasScrubbing = isScrubbingRef.current
+    isScrubbingRef.current = false
+    setIsScrubbing(false)
+    onSeekEnd?.()
+    if (wasScrubbing) {
+      setCurrentTime(finalTime)
+      if (onSeek) {
+        onSeek(finalTime)
+      } else if (audioRef.current) {
+        audioRef.current.currentTime = finalTime
+      }
     }
   }
 
@@ -511,14 +548,19 @@ export function ExpandedPlayer({ audioRef, onSeek, onTogglePlay }: ExpandedPlaye
                 />
               </div>
 
-              {/* Native transparent range input for 100% reliable desktop & touch seeking */}
+              {/* Native transparent range input for smooth drag-preview + single-commit seek on release */}
               <input
                 type="range"
                 min={0}
                 max={duration || 100}
                 step={0.1}
-                value={currentTime}
-                onChange={handleSeek}
+                value={displayTime}
+                onMouseDown={beginScrub}
+                onTouchStart={beginScrub}
+                onChange={handleScrubPreview}
+                onMouseUp={endScrub}
+                onTouchEnd={endScrub}
+                onTouchCancel={endScrub}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20"
                 aria-label="Seek track position"
               />
@@ -535,7 +577,7 @@ export function ExpandedPlayer({ audioRef, onSeek, onTogglePlay }: ExpandedPlaye
 
             {/* Apple Music Time & Clean Direct-On-Background Quality Mark */}
             <div className="flex items-center justify-between text-xs text-white/55 font-medium tabular-nums px-0.5">
-              <span>{formatDuration(currentTime)}</span>
+              <span>{formatDuration(displayTime)}</span>
 
               <button
                 type="button"

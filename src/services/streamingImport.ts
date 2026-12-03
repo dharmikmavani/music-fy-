@@ -1,5 +1,7 @@
+import { CapacitorHttp } from '@capacitor/core'
 import { supabase } from '@/lib/supabase'
-import { toApiUrl } from '@/lib/apiBase'
+import { getApiBaseUrl, getNativePlatform, isNativeApp, toApiUrl } from '@/lib/apiBase'
+import { resolveAndroidDirectYoutube } from '@/lib/nativeNotch'
 import type { Song } from '@/types'
 
 export interface StreamingTrack {
@@ -200,23 +202,54 @@ export async function resolveYouTubeAudioStream(
   const cached = ytAudioProbeCache.get(videoId)
   if (cached) return cached
 
-  try {
-    const res = await fetch(toApiUrl(`/api/yt-audio?id=${encodeURIComponent(videoId)}&check=1`), {
-      signal: AbortSignal.timeout(15000),
-    })
-    if (!res.ok) return null
-    const data = await res.json()
-    if (data?.ok) {
+  // On Android APK, verify directly via on-device native resolver if no external backend URL is configured (or as fast fallback)
+  if (isNativeApp() && getNativePlatform() === 'android' && !getApiBaseUrl()) {
+    const direct = await resolveAndroidDirectYoutube(videoId)
+    if (direct?.url) {
       const resolved = {
         streamUrl: `/api/yt-audio?id=${videoId}`,
-        durationSeconds: data.durationSeconds || 210,
+        durationSeconds: direct.durationSeconds || 210,
         codec: 'm4a',
         qualityBadge: 'HD Background Audio',
       }
       ytAudioProbeCache.set(videoId, resolved)
       return resolved
     }
+  }
+
+  try {
+    const res = await fetch(toApiUrl(`/api/yt-audio?id=${encodeURIComponent(videoId)}&check=1`), {
+      signal: AbortSignal.timeout(15000),
+    })
+    if (res.ok) {
+      const data = await res.json()
+      if (data?.ok) {
+        const resolved = {
+          streamUrl: `/api/yt-audio?id=${videoId}`,
+          durationSeconds: data.durationSeconds || 210,
+          codec: 'm4a',
+          qualityBadge: 'HD Background Audio',
+        }
+        ytAudioProbeCache.set(videoId, resolved)
+        return resolved
+      }
+    }
   } catch {}
+
+  if (isNativeApp() && getNativePlatform() === 'android') {
+    const direct = await resolveAndroidDirectYoutube(videoId)
+    if (direct?.url) {
+      const resolved = {
+        streamUrl: `/api/yt-audio?id=${videoId}`,
+        durationSeconds: direct.durationSeconds || 210,
+        codec: 'm4a',
+        qualityBadge: 'HD Background Audio',
+      }
+      ytAudioProbeCache.set(videoId, resolved)
+      return resolved
+    }
+  }
+
   return null
 }
 
@@ -580,7 +613,52 @@ export async function searchYouTubeMusic(query: string): Promise<StreamingTrack[
     console.debug('Primary yt-search note:', err)
   }
 
-  // 2. Resilient fallback: Query public Piped mirror
+  // 2. Native APK on-device YouTube HTML search (zero CORS / works without VITE_API_BASE_URL!)
+  if (isNativeApp()) {
+    try {
+      const natRes = await CapacitorHttp.get({
+        url: `https://www.youtube.com/results?search_query=${encodeURIComponent(`${q} song audio`)}&sp=EgIQAQ%3D%3D`,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        connectTimeout: 5000,
+        readTimeout: 6000,
+      })
+      const html = typeof natRes.data === 'string' ? natRes.data : ''
+      const dataMatch = html.match(/var ytInitialData\s*=\s*(\{.+?\});<\/script>/)
+      if (dataMatch?.[1]) {
+        const parsed = JSON.parse(dataMatch[1])
+        const sections =
+          parsed?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || []
+        const list = sections.find((s: any) => s.itemSectionRenderer)?.itemSectionRenderer?.contents || []
+        const mapped: StreamingTrack[] = []
+        for (const item of list) {
+          const v = item?.videoRenderer
+          if (!v?.videoId || mapped.length >= 12) continue
+          const titleText = v.title?.runs?.[0]?.text || v.title?.simpleText || q
+          const authorText = v.ownerText?.runs?.[0]?.text || v.longBylineText?.runs?.[0]?.text || 'YouTube Music'
+          mapped.push({
+            id: `yt_${v.videoId}`,
+            title: decodeHtmlEntities(titleText),
+            artist: decodeHtmlEntities(authorText),
+            album: 'YouTube Music Cloud',
+            artworkUrl: `https://img.youtube.com/vi/${v.videoId}/hqdefault.jpg`,
+            durationSeconds: 210,
+            releaseYear: new Date().getFullYear(),
+            genre: 'YouTube Music',
+            source: 'youtube' as const,
+            streamUrl: `youtube:${v.videoId}`,
+            previewUrl: undefined,
+            qualityBadge: 'YouTube Music Full Audio',
+          })
+        }
+        if (mapped.length > 0) return mapped
+      }
+    } catch {}
+  }
+
+  // 3. Resilient fallback: Query public Piped mirror
   const fallbackMirrors = [
     `https://api.piped.private.coffee/search?q=${encodeURIComponent(q)}&filter=videos`,
   ]

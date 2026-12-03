@@ -67,13 +67,23 @@ public class NotchMediaService extends MediaSessionService {
 
         player.addListener(new Player.Listener() {
             @Override
+            public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                if (!handlingPlayback) return;
+                // Only emit play/pause intent when playWhenReady actually flips (never pause during seek buffering!)
+                NotchOverlayManager.getInstance(getApplicationContext()).updatePlayingState(playWhenReady);
+                NotchPlayerPlugin.emitMediaAction(playWhenReady ? "play" : "pause", playWhenReady);
+                progressHandler.removeCallbacks(progressTick);
+                if (playWhenReady) {
+                    progressHandler.postDelayed(progressTick, 350);
+                }
+            }
+
+            @Override
             public void onIsPlayingChanged(boolean playing) {
                 if (!handlingPlayback) return;
-                NotchOverlayManager.getInstance(getApplicationContext()).updatePlayingState(playing);
-                NotchPlayerPlugin.emitMediaAction(playing ? "play" : "pause", playing);
                 progressHandler.removeCallbacks(progressTick);
-                if (playing) {
-                    progressHandler.postDelayed(progressTick, 400);
+                if (playing || player.getPlayWhenReady()) {
+                    progressHandler.postDelayed(progressTick, 450);
                 }
             }
 
@@ -83,6 +93,10 @@ public class NotchMediaService extends MediaSessionService {
                 if (playbackState == Player.STATE_READY) {
                     double dur = player.getDuration() > 0 ? player.getDuration() / 1000.0 : 0.0;
                     NotchPlayerPlugin.emitPlaybackProgress(currentSongId, player.getCurrentPosition() / 1000.0, dur);
+                    if (player.getPlayWhenReady()) {
+                        progressHandler.removeCallbacks(progressTick);
+                        progressHandler.postDelayed(progressTick, 450);
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
                     progressHandler.removeCallbacks(progressTick);
                     NotchPlayerPlugin.emitMediaAction("ended", false);
@@ -223,8 +237,14 @@ public class NotchMediaService extends MediaSessionService {
 
     public void seekSeconds(double seconds) {
         if (player != null && handlingPlayback) {
-            long ms = Math.max(0L, Math.round(seconds * 1000.0));
-            player.seekTo(ms);
+            long durMs = player.getDuration();
+            long targetMs = Math.max(0L, Math.round(seconds * 1000.0));
+            if (durMs > 500L) {
+                targetMs = Math.min(targetMs, durMs - 300L);
+            }
+            player.seekTo(targetMs);
+            double durSec = durMs > 0 ? durMs / 1000.0 : 0.0;
+            NotchPlayerPlugin.emitPlaybackProgress(currentSongId, targetMs / 1000.0, durSec);
         }
     }
 

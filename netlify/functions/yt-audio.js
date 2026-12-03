@@ -257,8 +257,7 @@ async function resolveAudioLayout(videoId, forceFresh = false) {
     if (inflight) return inflight
   }
 
-  const task = (async () => {
-    const visitorData = await fetchVisitorData(videoId)
+  const callAndroidPlayer = async (visitorData = '') => {
     const playerRes = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
       method: 'POST',
       headers: {
@@ -279,20 +278,31 @@ async function resolveAudioLayout(videoId, forceFresh = false) {
           },
         },
       }),
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(9500),
     })
-
     if (!playerRes.ok) throw new Error(`Player HTTP ${playerRes.status}`)
     const data = await playerRes.json()
     if (data?.playabilityStatus?.status !== 'OK') {
       throw new Error(data?.playabilityStatus?.reason || 'Track unavailable')
     }
-
     const fmt =
       (data?.streamingData?.formats || []).find((f) => f.itag === 18 && f.url) ||
       (data?.streamingData?.formats || []).find((f) => f.mimeType?.includes('mp4') && f.url)
     if (!fmt?.url) throw new Error('No progressive stream available')
+    return { data, fmt }
+  }
 
+  const task = (async () => {
+    let playerPayload
+    try {
+      // Fast-path: direct player lookup without blocking 4s on embed HTML scrape
+      playerPayload = await callAndroidPlayer('')
+    } catch {
+      const visitorData = await fetchVisitorData(videoId, true)
+      playerPayload = await callAndroidPlayer(visitorData)
+    }
+
+    const { data, fmt } = playerPayload
     const durationSeconds = parseInt(data?.videoDetails?.lengthSeconds || '0', 10) || 0
 
     // Download only the MP4 header (typically ~80-160KB at offset 0) to index all audio chunks in ~300ms!
@@ -482,8 +492,8 @@ export async function handler(event) {
       start = parseInt(m[1], 10) || 0
     }
 
-    // Serve 512KB startup slice (<2s cold start!) or 768KB mid-track slices uncached, or full M4A in 0ms once warm!
-    const uncachedSlice = start === 0 ? 512 * 1024 : 768 * 1024
+    // Serve fast 256KB uncached slices (<1s for startup AND forward seeks on Lambda/mobile!) or full M4A once warm
+    const uncachedSlice = 256 * 1024
     const maxSlice = cachedFull ? (isLambda ? 3 * 1024 * 1024 : total) : uncachedSlice
 
     let end = Math.min(total - 1, maxSlice - 1)

@@ -52,6 +52,7 @@ interface NotchPlayerPluginInterface {
   resumeNativeAudio(): Promise<void>
   seekNativeAudio(options: { time: number }): Promise<void>
   stopNativeAudio(): Promise<void>
+  resolveYoutubeDirect(options: { videoId: string }): Promise<{ ok: boolean; url?: string; durationSeconds?: number }>
   addListener(
     eventName: 'mediaAction',
     listenerFunc: (event: NotchMediaActionEvent) => void
@@ -175,6 +176,23 @@ export async function stopAndroidNativeAudio(): Promise<void> {
   try {
     await NotchPlayerPlugin.stopNativeAudio()
   } catch {}
+}
+
+export async function resolveAndroidDirectYoutube(
+  videoId: string
+): Promise<{ url: string; durationSeconds: number } | null> {
+  if (!isNativeApp() || getNativePlatform() !== 'android') return null
+  if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null
+  try {
+    const res = await NotchPlayerPlugin.resolveYoutubeDirect({ videoId })
+    if (res?.ok && res.url) {
+      return {
+        url: res.url,
+        durationSeconds: res.durationSeconds || 210,
+      }
+    }
+  } catch {}
+  return null
 }
 
 export async function listenNativeMediaActions(

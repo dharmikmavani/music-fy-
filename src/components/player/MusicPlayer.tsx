@@ -12,12 +12,13 @@ import { MarqueeText } from '@/components/ui/MarqueeText'
 import { formatDuration } from '@/lib/utils'
 import { searchYouTubeMusic, resolveFullTrackStream, streamingTrackToSong } from '@/services/streamingImport'
 import { supabase } from '@/lib/supabase'
-import { getNativePlatform, isNativeApp, toApiUrl } from '@/lib/apiBase'
+import { getApiBaseUrl, getNativePlatform, isNativeApp, toApiUrl } from '@/lib/apiBase'
 import {
   clearNativeNotch,
   listenNativeMediaActions,
   pauseAndroidNativeAudio,
   playAndroidNativeAudio,
+  resolveAndroidDirectYoutube,
   resumeAndroidNativeAudio,
   seekAndroidNativeAudio,
   stopAndroidNativeAudio,
@@ -104,7 +105,13 @@ export function MusicPlayer() {
   const lastPositionUpdateRef = useRef<number>(0)
   const [isYtReady, setIsYtReady] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
+  const isDraggingRef = useRef<boolean>(false)
   const [isAudioBuffering, setIsAudioBuffering] = useState(false)
+
+  const setScrubDragging = useCallback((dragging: boolean) => {
+    isDraggingRef.current = dragging
+    setIsDragging(dragging)
+  }, [])
 
   const clearBufferingSoon = useCallback(() => {
     clearTimeout(waitTimerRef.current)
@@ -205,12 +212,34 @@ export function MusicPlayer() {
 
   const loadDirectAudioStream = useCallback(
     async (rawUrl: string, song: Song, autoplay: boolean, skipAndroidExo = false) => {
-      const url = toApiUrl(rawUrl)
+      let playbackUrl = toApiUrl(rawUrl)
+      const isAndroidNative = isNativeApp() && getNativePlatform() === 'android'
+
+      // On Android APK, resolve /api/yt-audio?id= directly on-device via YouTube ANDROID client
+      // so playback & seeking hit Google CDN directly (~150ms seek, works even without VITE_API_BASE_URL!)
+      if (isAndroidNative && rawUrl.includes('/api/yt-audio')) {
+        const vid = rawUrl.match(/[?&]id=([a-zA-Z0-9_-]{11})/)?.[1]
+        if (vid) {
+          const direct = await resolveAndroidDirectYoutube(vid)
+          if (usePlayerStore.getState().currentSong?.id !== song.id) return
+          if (direct?.url) {
+            playbackUrl = direct.url
+          } else if (!getApiBaseUrl()) {
+            // No backend URL configured & direct YT failed -> trigger JioSaavn/YT alternate recovery
+            const recovered = await resolveFullTrackStream(song.title, song.artist)
+            if (usePlayerStore.getState().currentSong?.id !== song.id) return
+            if (recovered?.streamUrl && !recovered.streamUrl.startsWith('youtube:') && !recovered.streamUrl.startsWith('/api/')) {
+              playbackUrl = recovered.streamUrl
+            }
+          }
+        }
+      }
+
+      const url = playbackUrl
       const eq = useEqualizerStore.getState()
       const canUseAndroidExo =
         !skipAndroidExo &&
-        isNativeApp() &&
-        getNativePlatform() === 'android' &&
+        isAndroidNative &&
         (!eq.isEnabled || eq.soundEffect === 'off') &&
         url.startsWith('http')
 
@@ -769,7 +798,7 @@ export function MusicPlayer() {
           }
           break
         case 'timeUpdate':
-          if (nativeAndroidPlayingRef.current && typeof ev.position === 'number') {
+          if (!isDraggingRef.current && nativeAndroidPlayingRef.current && typeof ev.position === 'number') {
             if (typeof ev.duration === 'number' && ev.duration > 0) {
               if (Math.abs(ev.duration - (store.duration || 0)) > 1) {
                 setDuration(ev.duration)
@@ -864,12 +893,10 @@ export function MusicPlayer() {
     const targetId = song.id
     const seqAtStart = usePlayerStore.getState().playActionSeq
     const isAlreadyYtAudio = audioEl.src.includes('/api/yt-audio')
-    if (isAlreadyYtAudio) {
-      const m = audioEl.src.match(/[?&]id=([a-zA-Z0-9_-]{11})/)
-      if (m?.[1] && !failedYtAudioRef.current[m[1]]) {
-        failedYtAudioRef.current[m[1]] = true
-        setFailedYtAudioMap((prev) => ({ ...prev, [m[1]]: true }))
-      }
+    const failedYtId = isAlreadyYtAudio ? (audioEl.src.match(/[?&]id=([a-zA-Z0-9_-]{11})/)?.[1] || '') : ''
+    if (failedYtId && !failedYtAudioRef.current[failedYtId]) {
+      failedYtAudioRef.current[failedYtId] = true
+      setFailedYtAudioMap((prev) => ({ ...prev, [failedYtId]: true }))
     }
     console.warn('HTML5 Audio playback error:', audioEl.error?.message, audioEl.src)
 
@@ -878,7 +905,7 @@ export function MusicPlayer() {
       const state = usePlayerStore.getState()
       if (state.currentSong?.id !== targetId || state.playActionSeq !== seqAtStart) return
 
-      const sameYtAudioFail = isAlreadyYtAudio && resolved.streamUrl.includes('/api/yt-audio')
+      const sameYtAudioFail = Boolean(isAlreadyYtAudio && failedYtId && resolved.streamUrl.includes(failedYtId))
       if (
         resolved.streamUrl &&
         resolved.streamUrl !== audioEl.src &&
@@ -1633,7 +1660,7 @@ export function MusicPlayer() {
   }
 
   const handleSeekEnd = (e: React.MouseEvent<HTMLInputElement> | React.TouchEvent<HTMLInputElement>) => {
-    setIsDragging(false)
+    setScrubDragging(false)
     const target = e.currentTarget as HTMLInputElement
     const time = parseFloat(target.value)
     const activeAudio = getActiveAudio()
@@ -1770,7 +1797,13 @@ export function MusicPlayer() {
 
       {/* Expanded Player overlay */}
       {currentSong && isExpanded && (
-        <ExpandedPlayer audioRef={audioRef} onSeek={handleSeek} onTogglePlay={handleTogglePlay} />
+        <ExpandedPlayer
+          audioRef={audioRef}
+          onSeek={handleSeek}
+          onSeekStart={() => setScrubDragging(true)}
+          onSeekEnd={() => setScrubDragging(false)}
+          onTogglePlay={handleTogglePlay}
+        />
       )}
 
       {/* Bottom Mini Player - Apple Music Floating Card on Mobile, Docked Bar on Desktop */}
@@ -1888,8 +1921,8 @@ export function MusicPlayer() {
                   max={duration || 100}
                   step={0.1}
                   value={currentTime}
-                  onMouseDown={() => setIsDragging(true)}
-                  onTouchStart={() => setIsDragging(true)}
+                  onMouseDown={() => setScrubDragging(true)}
+                  onTouchStart={() => setScrubDragging(true)}
                   onChange={handleSeekChange}
                   onMouseUp={handleSeekEnd}
                   onTouchEnd={handleSeekEnd}
