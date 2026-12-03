@@ -75,6 +75,7 @@ public class NotchOverlayManager {
     private boolean isExpanded = false;
     private boolean isPlaying = false;
     private boolean overlayEnabled = true;
+    private long lastExpandedAtMs = 0L;
 
     private String currentTitle = "Music-fy";
     private String currentArtist = "Streaming";
@@ -229,7 +230,9 @@ public class NotchOverlayManager {
         rootContainer.setClipToPadding(false);
         rootContainer.setOnTouchListener((v, event) -> {
             if (event.getAction() == MotionEvent.ACTION_OUTSIDE && isExpanded) {
-                setExpanded(false);
+                if (System.currentTimeMillis() - lastExpandedAtMs > 380) {
+                    setExpanded(false);
+                }
                 return true;
             }
             return false;
@@ -239,12 +242,14 @@ public class NotchOverlayManager {
         collapsedView = new LinearLayout(appContext);
         collapsedView.setOrientation(LinearLayout.HORIZONTAL);
         collapsedView.setGravity(Gravity.CENTER_VERTICAL);
+        collapsedView.setClickable(true);
+        collapsedView.setFocusable(false);
         GradientDrawable collapsedBg = new GradientDrawable();
         collapsedBg.setColor(0xFF000000);
         collapsedBg.setCornerRadius(dp(999));
-        collapsedBg.setStroke(dp(1), 0x33FFFFFF);
+        collapsedBg.setStroke(dp(1), 0x44FFFFFF);
         collapsedView.setBackground(collapsedBg);
-        collapsedView.setPadding(dp(4), dp(3), dp(5), dp(3));
+        collapsedView.setPadding(dp(5), dp(4), dp(6), dp(4));
 
         collapsedArt = new ImageView(appContext);
         collapsedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -263,7 +268,24 @@ public class NotchOverlayManager {
         LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(dp(24), dp(16));
         collapsedView.addView(collapsedWave, waveLp);
 
-        collapsedView.setOnClickListener(v -> setExpanded(true));
+        final float[] touchDown = new float[2];
+        collapsedView.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    touchDown[0] = event.getRawX();
+                    touchDown[1] = event.getRawY();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    float dx = Math.abs(event.getRawX() - touchDown[0]);
+                    float dy = Math.abs(event.getRawY() - touchDown[1]);
+                    if (dx <= dp(18) && dy <= dp(18)) {
+                        setExpanded(true);
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
 
         // ─── Expanded Controls Pill (On Tap) ───
         expandedView = new LinearLayout(appContext);
@@ -374,11 +396,14 @@ public class NotchOverlayManager {
 
     private void setExpanded(boolean expand) {
         this.isExpanded = expand;
+        if (expand) {
+            this.lastExpandedAtMs = System.currentTimeMillis();
+        }
         mainHandler.removeCallbacks(autoCollapseTask);
         if (collapsedView != null) collapsedView.setVisibility(expand ? View.GONE : View.VISIBLE);
         if (expandedView != null) expandedView.setVisibility(expand ? View.VISIBLE : View.GONE);
         if (expand) {
-            mainHandler.postDelayed(autoCollapseTask, 5500);
+            mainHandler.postDelayed(autoCollapseTask, 6500);
         }
         repositionOverlay();
     }
@@ -386,7 +411,7 @@ public class NotchOverlayManager {
     private void resetAutoCollapse() {
         mainHandler.removeCallbacks(autoCollapseTask);
         if (isExpanded) {
-            mainHandler.postDelayed(autoCollapseTask, 5500);
+            mainHandler.postDelayed(autoCollapseTask, 6500);
         }
     }
 
@@ -401,7 +426,6 @@ public class NotchOverlayManager {
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         );
@@ -436,26 +460,33 @@ public class NotchOverlayManager {
         if (cutoutSpacer != null) {
             ViewGroup.LayoutParams spLp = cutoutSpacer.getLayoutParams();
             int gapWidth = cutout != null ? Math.max(cutout.width() + dp(10), dp(34)) : dp(10);
-            int pillHeight = cutout != null ? Math.max(cutout.height() + dp(2), dp(28)) : dp(28);
+            int pillHeight = cutout != null ? Math.max(cutout.height() + dp(6), dp(32)) : dp(32);
             if (spLp != null) {
                 spLp.width = gapWidth;
-                spLp.height = dp(20);
+                spLp.height = dp(22);
                 cutoutSpacer.setLayoutParams(spLp);
             }
             if (collapsedArt != null && collapsedArt.getLayoutParams() != null) {
-                int artSize = Math.min(Math.max(pillHeight - dp(6), dp(22)), dp(28));
+                int artSize = Math.min(Math.max(pillHeight - dp(8), dp(22)), dp(28));
                 collapsedArt.getLayoutParams().width = artSize;
                 collapsedArt.getLayoutParams().height = artSize;
             }
         }
 
         if (isExpanded) {
-            int expandedW = Math.min(dp(316), screenW - dp(24));
+            int expandedW = Math.min(dp(320), screenW - dp(24));
             if (expandedView != null && expandedView.getLayoutParams() != null) {
                 expandedView.getLayoutParams().width = expandedW;
             }
+            expandedView.measure(
+                View.MeasureSpec.makeMeasureSpec(expandedW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(dp(260), View.MeasureSpec.AT_MOST)
+            );
+            int expandedH = Math.max(expandedView.getMeasuredHeight(), dp(106));
+            lp.width = expandedW;
+            lp.height = expandedH;
             lp.x = Math.max(dp(12), (screenW - expandedW) / 2);
-            int topBase = cutout != null ? Math.max(cutout.top, dp(6)) : dp(12);
+            int topBase = cutout != null ? Math.max(cutout.bottom + dp(6), dp(40)) : dp(42);
             lp.y = topBase;
             return;
         }
@@ -466,18 +497,20 @@ public class NotchOverlayManager {
         );
         int pillW = collapsedView.getMeasuredWidth();
         int pillH = collapsedView.getMeasuredHeight();
+        lp.width = pillW;
+        lp.height = pillH;
 
         if (cutout != null) {
             int cutoutCenter = cutout.centerX();
             int x = cutoutCenter - (pillW / 2);
             // Keep safely inside horizontal screen bounds (for corner punch-holes)
             x = Math.max(dp(6), Math.min(x, screenW - pillW - dp(6)));
-            int y = Math.max(dp(2), cutout.centerY() - (pillH / 2));
+            int y = Math.max(dp(4), cutout.centerY() - (pillH / 2));
             lp.x = x;
             lp.y = y;
         } else {
             lp.x = Math.max(dp(6), (screenW - pillW) / 2);
-            lp.y = dp(6);
+            lp.y = dp(10);
         }
     }
 
@@ -543,6 +576,7 @@ public class NotchOverlayManager {
 
     private void openApp() {
         setExpanded(false);
+        NotchPlayerPlugin.emitMediaAction("openApp", null);
         Intent intent = appContext.getPackageManager().getLaunchIntentForPackage(appContext.getPackageName());
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);

@@ -752,6 +752,9 @@ export function MusicPlayer() {
           userExplicitPauseRef.current = false
           store.playPrev()
           break
+        case 'openApp':
+          if (store.currentSong) store.setExpanded(true)
+          break
         case 'ended':
           handleEndedRef.current()
           break
