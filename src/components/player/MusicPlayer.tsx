@@ -21,9 +21,13 @@ import {
   resolveAndroidDirectYoutube,
   resumeAndroidNativeAudio,
   seekAndroidNativeAudio,
+  setAndroidNativeQueue,
+  setAndroidNativeVolume,
   stopAndroidNativeAudio,
+  syncAndroidNativeEqualizer,
   syncNativeNotchTrack,
   updateNativePlaybackState,
+  type NativeQueueItemPayload,
 } from '@/lib/nativeNotch'
 import { ElasticSlider } from '@/components/ui/ElasticSlider'
 import { ExpandedPlayer } from './ExpandedPlayer'
@@ -58,13 +62,25 @@ const SILENT_AUDIO_1S =
 export function MusicPlayer() {
   const queryClient = useQueryClient()
   const {
-    currentSong, isPlaying, volume, isMuted, currentTime, duration,
+    currentSong, queue, currentIndex, isPlaying, volume, isMuted, currentTime, duration,
     isShuffled, repeatMode, isExpanded, isQueueVisible, playActionSeq, seekToZeroSeq,
     togglePlay, playNext, playPrev, advanceOnEnd, setVolume, toggleMute,
     setCurrentTime, setDuration, cycleRepeat, toggleShuffle,
     setExpanded, setQueueVisible, setShareTargetSong, playSong,
   } = usePlayerStore()
-  const { isEnabled: isEqEnabled, soundEffect, isEQModalOpen, setEQModalOpen } = useEqualizerStore()
+  const {
+    isEnabled: isEqEnabled,
+    soundEffect,
+    preamp,
+    bands,
+    bassBoost,
+    clarityBoost,
+    spatialWidth,
+    ambience,
+    isLoudnessHD,
+    isEQModalOpen,
+    setEQModalOpen,
+  } = useEqualizerStore()
 
   // Dual audio elements:
   // - nativeAudioRef: untouched hardware OS offload (never bound to Web Audio createMediaElementSource or CORS)
@@ -96,6 +112,8 @@ export function MusicPlayer() {
   const waitTimerRef = useRef<any>(null)
   const userExplicitPauseRef = useRef<boolean>(false)
   const nativeAndroidPlayingRef = useRef<boolean>(false)
+  const nativeAlreadyPlayingSongIdRef = useRef<string | null>(null)
+  const nativeStartedKeyRef = useRef<string>('')
   const handleEndedRef = useRef<() => void>(() => {})
   const lastHiddenAtRef = useRef<number>(0)
   const lockAutoResumeCountRef = useRef<number>(0)
@@ -210,10 +228,39 @@ export function MusicPlayer() {
     }
   }, [])
 
+  const getAndroidEqualizerPayload = useCallback(() => {
+    const eq = useEqualizerStore.getState()
+    return {
+      isEnabled: eq.isEnabled,
+      soundEffect: eq.soundEffect,
+      preamp: eq.preamp,
+      bands: eq.bands,
+      bassBoost: eq.bassBoost,
+      clarityBoost: eq.clarityBoost,
+      spatialWidth: eq.spatialWidth,
+      ambience: eq.ambience,
+      isLoudnessHD: eq.isLoudnessHD,
+    }
+  }, [])
+
   const loadDirectAudioStream = useCallback(
     async (rawUrl: string, song: Song, autoplay: boolean, skipAndroidExo = false) => {
       let playbackUrl = toApiUrl(rawUrl)
       const isAndroidNative = isNativeApp() && getNativePlatform() === 'android'
+
+      if (isAndroidNative && nativeAlreadyPlayingSongIdRef.current === song.id && nativeAndroidPlayingRef.current) {
+        nativeAlreadyPlayingSongIdRef.current = null
+        nativeStartedKeyRef.current = `${song.id}:${usePlayerStore.getState().playActionSeq}:${usePlayerStore.getState().seekToZeroSeq}:${playbackUrl}`
+        currentLoadedSrcRef.current = playbackUrl
+        clearBufferingSoon()
+        return
+      }
+      nativeAlreadyPlayingSongIdRef.current = null
+
+      const youtubeId =
+        rawUrl.match(/[?&]id=([a-zA-Z0-9_-]{11})/)?.[1] ||
+        extractYouTubeId(song.file_path) ||
+        undefined
 
       // On Android APK, resolve /api/yt-audio?id= directly on-device via YouTube ANDROID client
       // so playback & seeking hit Google CDN directly (~150ms seek, works even without VITE_API_BASE_URL!)
@@ -236,29 +283,44 @@ export function MusicPlayer() {
       }
 
       const url = playbackUrl
-      const eq = useEqualizerStore.getState()
+      // ALL sound modes (Dolby Atmos 3D, Cinema Bass, Concert Hall, Vocal HD, Clear HD, Custom EQ & Lossless)
+      // use ExoPlayer + native hardware NotchAudioEffects in NotchMediaService so background playback works across all modes.
       const canUseAndroidExo =
         !skipAndroidExo &&
         isAndroidNative &&
-        (!eq.isEnabled || eq.soundEffect === 'off') &&
         url.startsWith('http')
 
       const meta = getSongMetaPayload(song, url, autoplay)
       syncNativeNotchTrack(meta)
 
       if (canUseAndroidExo) {
+        const playKey = `${song.id}:${usePlayerStore.getState().playActionSeq}:${usePlayerStore.getState().seekToZeroSeq}:${url}`
+        if (nativeAndroidPlayingRef.current && nativeStartedKeyRef.current === playKey) {
+          if (autoplay) {
+            resumeAndroidNativeAudio()
+          } else {
+            await pauseAndroidNativeAudio()
+          }
+          clearBufferingSoon()
+          return
+        }
+
+        syncAndroidNativeEqualizer(getAndroidEqualizerPayload())
         const started = await playAndroidNativeAudio({
           songId: song.id,
           url,
+          youtubeId,
           title: meta.title,
           artist: meta.artist,
           album: meta.album,
           artworkUrl: meta.artworkUrl,
           duration: song.duration_seconds || 0,
+          volume: isMuted ? 0 : volume,
         })
         if (usePlayerStore.getState().currentSong?.id !== song.id) return
         if (started) {
           nativeAndroidPlayingRef.current = true
+          nativeStartedKeyRef.current = playKey
           if (!autoplay) {
             await pauseAndroidNativeAudio()
           }
@@ -272,6 +334,7 @@ export function MusicPlayer() {
 
       if (nativeAndroidPlayingRef.current) {
         nativeAndroidPlayingRef.current = false
+        nativeStartedKeyRef.current = ''
         stopAndroidNativeAudio()
       }
 
@@ -299,7 +362,7 @@ export function MusicPlayer() {
         activeAudio.pause()
       }
     },
-    [beginSrcSwap, clearBufferingSoon, getActiveAudio, getSongMetaPayload, isMuted, syncEQEngineIfEnabled, volume]
+    [beginSrcSwap, clearBufferingSoon, getActiveAudio, getAndroidEqualizerPayload, getSongMetaPayload, isMuted, syncEQEngineIfEnabled, volume]
   )
 
   // Auto-open shared song deep links (?share_title=...&share_artist=...)
@@ -347,14 +410,31 @@ export function MusicPlayer() {
     }
   }, [isPlaying])
 
-  // Initialize EQ immediately if user toggles an effect ON while music is already playing
+  // Initialize Web Audio EQ immediately on Web/iOS if user toggles an effect ON while music is already playing
   useEffect(() => {
+    if (isNativeApp() && getNativePlatform() === 'android') return
     if (isEqEnabled && soundEffect !== 'off' && !preferNativeLock && dspAudioRef.current) {
       eqEngine.init(dspAudioRef.current)
       eqEngine.setPlayingIntent(usePlayerStore.getState().isPlaying)
       eqEngine.resume()
     }
   }, [isEqEnabled, soundEffect, preferNativeLock])
+
+  // Sync live EQ & Sound Mode changes directly to Android ExoPlayer hardware NotchAudioEffects (zero audio interruption!)
+  useEffect(() => {
+    if (!isNativeApp() || getNativePlatform() !== 'android') return
+    syncAndroidNativeEqualizer({
+      isEnabled: isEqEnabled,
+      soundEffect,
+      preamp,
+      bands,
+      bassBoost,
+      clarityBoost,
+      spatialWidth,
+      ambience,
+      isLoudnessHD,
+    })
+  }, [isEqEnabled, soundEffect, preamp, bands, bassBoost, clarityBoost, spatialWidth, ambience, isLoudnessHD])
 
   // Seamless handoff between Pure Native Hardware <audio> and Web Audio DSP <audio>
   const prevNativeEngineRef = useRef<boolean>(useNativeEngine)
@@ -364,9 +444,7 @@ export function MusicPlayer() {
     const loadedSrc = currentLoadedSrcRef.current
     if (!loadedSrc || loadedSrc === SILENT_AUDIO_LOOP || loadedSrc === SILENT_AUDIO_1S || isYouTubeTrack) return
 
-    const activeSong = usePlayerStore.getState().currentSong
-    if (isNativeApp() && getNativePlatform() === 'android' && activeSong) {
-      loadDirectAudioStream(loadedSrc, activeSong, usePlayerStore.getState().isPlaying)
+    if (isNativeApp() && getNativePlatform() === 'android') {
       return
     }
 
@@ -757,7 +835,7 @@ export function MusicPlayer() {
           eqEngine.setPlayingIntent(true)
           usePlayerStore.setState({ isPlaying: true })
           if (nativeAndroidPlayingRef.current) {
-            resumeAndroidNativeAudio()
+            if (typeof ev.isPlaying !== 'boolean') resumeAndroidNativeAudio()
           } else if (activeAudio?.src && activeAudio.paused) {
             syncEQEngineIfEnabled(activeAudio)
             activeAudio.play().catch(() => {})
@@ -768,7 +846,7 @@ export function MusicPlayer() {
           eqEngine.setPlayingIntent(false)
           usePlayerStore.setState({ isPlaying: false })
           if (nativeAndroidPlayingRef.current) {
-            pauseAndroidNativeAudio()
+            if (typeof ev.isPlaying !== 'boolean') pauseAndroidNativeAudio()
           } else if (activeAudio && !activeAudio.paused) {
             activeAudio.pause()
           }
@@ -780,6 +858,14 @@ export function MusicPlayer() {
         case 'prev':
           userExplicitPauseRef.current = false
           store.playPrev()
+          break
+        case 'trackChanged':
+          userExplicitPauseRef.current = false
+          if (ev.songId && store.currentSong?.id !== ev.songId) {
+            nativeAlreadyPlayingSongIdRef.current = ev.songId
+            store.syncNativeTrackIndex(ev.songId, ev.index)
+            setCurrentTime(0)
+          }
           break
         case 'openApp':
           if (store.currentSong) store.setExpanded(true)
@@ -828,6 +914,66 @@ export function MusicPlayer() {
       unsub?.()
     }
   }, [getActiveAudio, loadDirectAudioStream, setCurrentTime, setDuration, syncEQEngineIfEnabled])
+
+  // Sync queue & repeat/shuffle state to native Android service so track auto-next & lockscreen skip work when WebView sleeps in background
+  useEffect(() => {
+    if (!isNativeApp() || getNativePlatform() !== 'android') return
+    if (!queue.length) return
+    const timer = setTimeout(() => {
+      const origin = typeof window !== 'undefined' ? window.location.origin : ''
+      const items: NativeQueueItemPayload[] = queue.slice(0, 200).map((q) => {
+        const fp = q.file_path || ''
+        let ytId = ''
+        if (fp.includes('/api/yt-audio')) {
+          ytId = fp.match(/[?&]id=([a-zA-Z0-9_-]{11})/)?.[1] || ''
+        } else if (fp.startsWith('youtube:') && !fp.startsWith('youtube:search:')) {
+          ytId = extractYouTubeId(fp) || ''
+        }
+
+        let resolvedUrl = ''
+        if (q.id === currentSong?.id && currentLoadedSrcRef.current?.startsWith('http')) {
+          resolvedUrl = currentLoadedSrcRef.current
+        } else if (q.id === currentSong?.id && signedUrl?.startsWith('http')) {
+          resolvedUrl = signedUrl
+        } else if (fp.startsWith('http://') || fp.startsWith('https://')) {
+          resolvedUrl = fp.replace(/^http:\/\//i, 'https://')
+        } else if (fp.startsWith('/api/')) {
+          resolvedUrl = toApiUrl(fp)
+        } else if (fp && !fp.startsWith('youtube:')) {
+          const cached = queryClient.getQueryData<string>(['song-url', q.id, fp])
+          if (cached?.startsWith('http')) resolvedUrl = cached
+        }
+
+        const rawArt = q.signed_artwork_url || q.artwork_url || '/apple-touch-icon.png'
+        const artUrl = rawArt.startsWith('http') ? rawArt : `${origin}${rawArt}`
+        const albumTitle =
+          typeof q.album === 'object' && (q.album as any)?.title
+            ? (q.album as any).title
+            : typeof q.album === 'string' && q.album
+            ? q.album
+            : 'Music-fy Cloud'
+
+        return {
+          songId: q.id,
+          url: resolvedUrl,
+          youtubeId: ytId || undefined,
+          title: q.title,
+          artist: q.artist || 'Unknown Artist',
+          album: albumTitle,
+          artworkUrl: artUrl,
+        }
+      })
+
+      setAndroidNativeQueue({
+        items,
+        currentIndex,
+        repeatMode,
+        isShuffled,
+      })
+    }, 120)
+
+    return () => clearTimeout(timer)
+  }, [queue, currentIndex, repeatMode, isShuffled, currentSong?.id, signedUrl, queryClient])
 
   // Sync song & play-state to Android DisplayCutout hardware notch overlay + iOS Dynamic Island
   useEffect(() => {
@@ -1054,7 +1200,7 @@ export function MusicPlayer() {
     setCurrentTime(0)
     beginSrcSwap()
     if (!signedUrl) {
-      if (nativeAndroidPlayingRef.current) {
+      if (nativeAndroidPlayingRef.current && nativeAlreadyPlayingSongIdRef.current !== currentSong.id) {
         nativeAndroidPlayingRef.current = false
         stopAndroidNativeAudio()
       }
@@ -1472,6 +1618,9 @@ export function MusicPlayer() {
   // 6. Volume/mute sync
   useEffect(() => {
     const vol = isMuted ? 0 : volume
+    if (nativeAndroidPlayingRef.current) {
+      setAndroidNativeVolume(vol)
+    }
     if (isYouTubeTrack && ytPlayerRef.current) {
       try {
         if (typeof ytPlayerRef.current.setVolume === 'function') {

@@ -19,17 +19,41 @@ export interface NotchCapabilities {
   hasOverlayPermission: boolean
   overlayEnabled: boolean
   hasCutout: boolean
+  isBatteryOptimizationIgnored?: boolean
   supportsLiveActivities: boolean
   liveActivitiesEnabled: boolean
 }
 
 export interface NotchMediaActionEvent {
-  action: 'play' | 'pause' | 'next' | 'prev' | 'seekTo' | 'ended' | 'timeUpdate' | 'openApp' | 'error'
+  action: 'play' | 'pause' | 'next' | 'prev' | 'seekTo' | 'ended' | 'timeUpdate' | 'trackChanged' | 'openApp' | 'error'
   position?: number
   duration?: number
   isPlaying?: boolean
   songId?: string
+  index?: number
   message?: string
+}
+
+export interface EqualizerSyncPayload {
+  isEnabled: boolean
+  soundEffect: string
+  preamp: number
+  bands: number[]
+  bassBoost: number
+  clarityBoost: number
+  spatialWidth: number
+  ambience: number
+  isLoudnessHD: boolean
+}
+
+export interface NativeQueueItemPayload {
+  songId: string
+  url: string
+  youtubeId?: string
+  title: string
+  artist: string
+  album?: string
+  artworkUrl?: string
 }
 
 interface NotchPlayerPluginInterface {
@@ -38,16 +62,27 @@ interface NotchPlayerPluginInterface {
   clear(): Promise<void>
   getCapabilities(): Promise<NotchCapabilities>
   requestOverlayPermission(): Promise<{ granted: boolean }>
+  requestBatteryExemption(): Promise<{ granted: boolean }>
   setOverlayEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean; needsPermission?: boolean }>
   playNativeAudio(options: {
     songId: string
     url: string
+    youtubeId?: string
     title: string
     artist: string
     album?: string
     artworkUrl?: string
     duration?: number
+    volume?: number
   }): Promise<{ started: boolean }>
+  syncEqualizer(options: EqualizerSyncPayload): Promise<void>
+  setNativeQueue(options: {
+    items: NativeQueueItemPayload[]
+    currentIndex: number
+    repeatMode: 'off' | 'all' | 'one'
+    isShuffled: boolean
+  }): Promise<void>
+  setNativeVolume(options: { volume: number }): Promise<void>
   pauseNativeAudio(): Promise<void>
   resumeNativeAudio(): Promise<void>
   seekNativeAudio(options: { time: number }): Promise<void>
@@ -94,6 +129,7 @@ export async function getNativeNotchCapabilities(): Promise<NotchCapabilities> {
       hasOverlayPermission: false,
       overlayEnabled: false,
       hasCutout: false,
+      isBatteryOptimizationIgnored: true,
       supportsLiveActivities: false,
       liveActivitiesEnabled: false,
     }
@@ -107,6 +143,7 @@ export async function getNativeNotchCapabilities(): Promise<NotchCapabilities> {
       hasOverlayPermission: false,
       overlayEnabled: false,
       hasCutout: false,
+      isBatteryOptimizationIgnored: false,
       supportsLiveActivities: false,
       liveActivitiesEnabled: false,
     }
@@ -117,6 +154,16 @@ export async function requestNativeOverlayPermission(): Promise<boolean> {
   if (!isNativeApp()) return false
   try {
     const res = await NotchPlayerPlugin.requestOverlayPermission()
+    return Boolean(res?.granted)
+  } catch {
+    return false
+  }
+}
+
+export async function requestNativeBatteryExemption(): Promise<boolean> {
+  if (!isNativeApp() || getNativePlatform() !== 'android') return true
+  try {
+    const res = await NotchPlayerPlugin.requestBatteryExemption()
     return Boolean(res?.granted)
   } catch {
     return false
@@ -135,11 +182,13 @@ export async function setNativeOverlayEnabled(enabled: boolean): Promise<{ enabl
 export async function playAndroidNativeAudio(options: {
   songId: string
   url: string
+  youtubeId?: string
   title: string
   artist: string
   album?: string
   artworkUrl?: string
   duration?: number
+  volume?: number
 }): Promise<boolean> {
   if (!isNativeApp() || getNativePlatform() !== 'android') return false
   try {
@@ -148,6 +197,32 @@ export async function playAndroidNativeAudio(options: {
   } catch {
     return false
   }
+}
+
+export async function syncAndroidNativeEqualizer(options: EqualizerSyncPayload): Promise<void> {
+  if (!isNativeApp() || getNativePlatform() !== 'android') return
+  try {
+    await NotchPlayerPlugin.syncEqualizer(options)
+  } catch {}
+}
+
+export async function setAndroidNativeQueue(options: {
+  items: NativeQueueItemPayload[]
+  currentIndex: number
+  repeatMode: 'off' | 'all' | 'one'
+  isShuffled: boolean
+}): Promise<void> {
+  if (!isNativeApp() || getNativePlatform() !== 'android') return
+  try {
+    await NotchPlayerPlugin.setNativeQueue(options)
+  } catch {}
+}
+
+export async function setAndroidNativeVolume(volume: number): Promise<void> {
+  if (!isNativeApp() || getNativePlatform() !== 'android') return
+  try {
+    await NotchPlayerPlugin.setNativeVolume({ volume })
+  } catch {}
 }
 
 export async function pauseAndroidNativeAudio(): Promise<void> {

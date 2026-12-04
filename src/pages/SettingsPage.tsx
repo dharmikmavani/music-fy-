@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase'
 import { getApiBaseUrl, isNativeApp, setCustomApiBaseUrl } from '@/lib/apiBase'
 import {
   getNativeNotchCapabilities,
+  requestNativeBatteryExemption,
   requestNativeOverlayPermission,
   setNativeOverlayEnabled,
   type NotchCapabilities,
@@ -57,6 +58,16 @@ export function SettingsPage() {
   const handleSaveApiBase = () => {
     setCustomApiBaseUrl(apiBaseInput)
     toast.success(apiBaseInput.trim() ? 'Streaming server URL saved' : 'Reset to default server URL')
+  }
+
+  const handleRequestBatteryExemption = async () => {
+    const granted = await requestNativeBatteryExemption()
+    setTimeout(refreshNotchCaps, 1200)
+    if (granted) {
+      toast.success('Background playback is already Unrestricted')
+    } else {
+      toast.success('Select "Allow" so Android never stops background music after 1 min')
+    }
   }
 
   const handleSaveProfile = async () => {
@@ -173,17 +184,36 @@ export function SettingsPage() {
           </div>
 
           {notchCaps?.platform === 'android' && (
-            <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-brand-border">
-              <span className="text-brand-muted">
-                Overlay Permission: <strong className="text-brand-text">{notchCaps.hasOverlayPermission ? 'Granted' : 'Required'}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={refreshNotchCaps}
-                className="text-[#fa2d48] font-bold hover:underline"
-              >
-                Refresh Status
-              </button>
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-brand-border">
+                <span className="text-brand-muted">
+                  Overlay Permission: <strong className="text-brand-text">{notchCaps.hasOverlayPermission ? 'Granted' : 'Required'}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={refreshNotchCaps}
+                  className="text-[#fa2d48] font-bold hover:underline"
+                >
+                  Refresh Status
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-3 text-xs p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-brand-border">
+                <span className="text-brand-muted">
+                  Background Battery:{' '}
+                  <strong className={notchCaps.isBatteryOptimizationIgnored ? 'text-emerald-500' : 'text-amber-500'}>
+                    {notchCaps.isBatteryOptimizationIgnored ? 'Unrestricted' : 'Restricted (1-Min Cutoff Risk)'}
+                  </strong>
+                </span>
+                {!notchCaps.isBatteryOptimizationIgnored && (
+                  <button
+                    type="button"
+                    onClick={handleRequestBatteryExemption}
+                    className="shrink-0 text-[#fa2d48] font-bold hover:underline"
+                  >
+                    Allow Unrestricted
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

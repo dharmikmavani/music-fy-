@@ -8,9 +8,12 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
+import androidx.annotation.Nullable;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -23,6 +26,8 @@ import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,10 +42,32 @@ public class NotchPlayerPlugin extends Plugin {
     private static final ExecutorService ytExecutor = Executors.newCachedThreadPool();
     private static final ConcurrentHashMap<String, CachedYtStream> ytDirectCache = new ConcurrentHashMap<>();
 
+    // Pending/latest EQ config synced from JS so newly created NotchMediaService inherits it immediately
+    private static volatile boolean eqEnabled = false;
+    private static volatile String eqSoundEffect = "off";
+    private static volatile double eqPreampDb = 0.0;
+    private static volatile double[] eqBandsDb = new double[10];
+    private static volatile int eqBassBoost = 0;
+    private static volatile int eqClarityBoost = 0;
+    private static volatile int eqSpatialWidth = 0;
+    private static volatile int eqAmbience = 0;
+    private static volatile boolean eqLoudnessHd = false;
+
+    public static class CachedYtResult {
+        public final String url;
+        public final int durationSeconds;
+
+        public CachedYtResult(String url, int durationSeconds) {
+            this.url = url;
+            this.durationSeconds = durationSeconds;
+        }
+    }
+
     private static class CachedYtStream {
         final String url;
         final int durationSeconds;
         final long expiresAt;
+
         CachedYtStream(String url, int durationSeconds, long expiresAt) {
             this.url = url;
             this.durationSeconds = durationSeconds;
@@ -48,11 +75,120 @@ public class NotchPlayerPlugin extends Plugin {
         }
     }
 
+    public static void applyPendingEqualizerTo(NotchMediaService svc) {
+        if (svc == null) return;
+        svc.syncEqualizer(
+            eqEnabled,
+            eqSoundEffect,
+            eqPreampDb,
+            eqBandsDb,
+            eqBassBoost,
+            eqClarityBoost,
+            eqSpatialWidth,
+            eqAmbience,
+            eqLoudnessHd
+        );
+    }
+
+    @Nullable
+    public static CachedYtResult resolveYoutubeUrlSync(String videoId) {
+        if (videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
+            return null;
+        }
+
+        CachedYtStream cached = ytDirectCache.get(videoId);
+        if (cached != null && System.currentTimeMillis() < cached.expiresAt) {
+            return new CachedYtResult(cached.url, cached.durationSeconds);
+        }
+
+        HttpURLConnection conn = null;
+        try {
+            URL endpoint = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
+            conn = (HttpURLConnection) endpoint.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(9000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip");
+
+            JSONObject client = new JSONObject();
+            client.put("clientName", "ANDROID");
+            client.put("clientVersion", "20.10.38");
+            client.put("androidSdkVersion", 34);
+            JSONObject context = new JSONObject();
+            context.put("client", client);
+            JSONObject payload = new JSONObject();
+            payload.put("videoId", videoId);
+            payload.put("contentCheckOk", true);
+            payload.put("racyCheckOk", true);
+            payload.put("context", context);
+
+            byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bodyBytes);
+            }
+
+            if (conn.getResponseCode() != 200) {
+                return null;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+
+            JSONObject data = new JSONObject(sb.toString());
+            JSONObject status = data.optJSONObject("playabilityStatus");
+            if (status == null || !"OK".equals(status.optString("status"))) {
+                return null;
+            }
+
+            JSONObject sd = data.optJSONObject("streamingData");
+            JSONArray formats = sd != null ? sd.optJSONArray("formats") : null;
+            String bestUrl = null;
+            if (formats != null) {
+                for (int i = 0; i < formats.length(); i++) {
+                    JSONObject f = formats.optJSONObject(i);
+                    if (f == null) continue;
+                    String u = f.optString("url", "");
+                    if (f.optInt("itag") == 18 && u.startsWith("http")) {
+                        bestUrl = u;
+                        break;
+                    }
+                    if (bestUrl == null && f.optString("mimeType", "").contains("mp4") && u.startsWith("http")) {
+                        bestUrl = u;
+                    }
+                }
+            }
+
+            if (bestUrl == null) {
+                return null;
+            }
+
+            JSONObject vd = data.optJSONObject("videoDetails");
+            int dur = 210;
+            if (vd != null) {
+                try {
+                    int parsed = Integer.parseInt(vd.optString("lengthSeconds", "210"));
+                    if (parsed > 0) dur = parsed;
+                } catch (Exception ignored) {}
+            }
+
+            ytDirectCache.put(videoId, new CachedYtStream(bestUrl, dur, System.currentTimeMillis() + 90L * 60L * 1000L));
+            return new CachedYtResult(bestUrl, dur);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     @Override
     public void load() {
         pluginRef = new WeakReference<>(this);
         Context ctx = getContext();
-        // Start persistent media session service eagerly while app is in foreground so lockscreen playback never hits foreground restriction
         try {
             Intent svc = new Intent(ctx, NotchMediaService.class);
             ctx.startService(svc);
@@ -65,6 +201,16 @@ public class NotchPlayerPlugin extends Plugin {
         }
     }
 
+    private boolean isBatteryOptimizationIgnored(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static void emitMediaAction(String action, Boolean isPlaying) {
         NotchPlayerPlugin plugin = pluginRef.get();
         if (plugin == null) return;
@@ -72,6 +218,18 @@ public class NotchPlayerPlugin extends Plugin {
             JSObject obj = new JSObject();
             obj.put("action", action);
             if (isPlaying != null) obj.put("isPlaying", isPlaying);
+            plugin.notifyListeners("mediaAction", obj);
+        });
+    }
+
+    public static void emitTrackChanged(String songId, int index) {
+        NotchPlayerPlugin plugin = pluginRef.get();
+        if (plugin == null) return;
+        mainHandler.post(() -> {
+            JSObject obj = new JSObject();
+            obj.put("action", "trackChanged");
+            obj.put("songId", songId != null ? songId : "");
+            obj.put("index", index);
             plugin.notifyListeners("mediaAction", obj);
         });
     }
@@ -131,13 +289,15 @@ public class NotchPlayerPlugin extends Plugin {
 
     @PluginMethod
     public void getCapabilities(PluginCall call) {
-        NotchOverlayManager mgr = NotchOverlayManager.getInstance(getContext());
+        Context ctx = getContext();
+        NotchOverlayManager mgr = NotchOverlayManager.getInstance(ctx);
         JSObject res = new JSObject();
         res.put("platform", "android");
         res.put("isNative", true);
         res.put("hasOverlayPermission", mgr.canDrawOverlay());
         res.put("overlayEnabled", mgr.isOverlayEnabled());
         res.put("hasCutout", mgr.hasHardwareCutout());
+        res.put("isBatteryOptimizationIgnored", isBatteryOptimizationIgnored(ctx));
         res.put("supportsLiveActivities", false);
         res.put("liveActivitiesEnabled", false);
         call.resolve(res);
@@ -168,6 +328,36 @@ public class NotchPlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void requestBatteryExemption(PluginCall call) {
+        Context ctx = getContext();
+        if (isBatteryOptimizationIgnored(ctx)) {
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            call.resolve(res);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getActivity() != null) {
+            try {
+                Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + ctx.getPackageName())
+                );
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getActivity().startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getActivity().startActivity(fallback);
+                } catch (Exception ignored) {}
+            }
+        }
+        JSObject res = new JSObject();
+        res.put("granted", isBatteryOptimizationIgnored(ctx));
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void setOverlayEnabled(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
         NotchOverlayManager mgr = NotchOverlayManager.getInstance(getContext());
@@ -189,10 +379,12 @@ public class NotchPlayerPlugin extends Plugin {
     public void playNativeAudio(PluginCall call) {
         String songId = call.getString("songId", "");
         String url = call.getString("url", "");
+        String youtubeId = call.getString("youtubeId", "");
         String title = call.getString("title", "Music-fy");
         String artist = call.getString("artist", "Streaming");
         String album = call.getString("album", "Music-fy Cloud");
         String artworkUrl = call.getString("artworkUrl", "");
+        Double volume = call.getDouble("volume");
 
         if (url == null || !url.startsWith("http")) {
             JSObject res = new JSObject();
@@ -204,20 +396,34 @@ public class NotchPlayerPlugin extends Plugin {
         mainHandler.post(() -> {
             Context ctx = getContext();
             NotchMediaService svc = NotchMediaService.getInstance();
+            Intent promoteIntent = new Intent(ctx, NotchMediaService.class);
+            promoteIntent.putExtra(NotchMediaService.EXTRA_PROMOTE_FOREGROUND, true);
+
+            if (svc == null || !svc.isForegroundPromoted()) {
+                try {
+                    ContextCompat.startForegroundService(ctx, promoteIntent);
+                } catch (Throwable e) {
+                    try {
+                        ctx.startService(new Intent(ctx, NotchMediaService.class));
+                    } catch (Throwable ignored) {}
+                }
+            }
+
             if (svc != null) {
-                svc.loadAndPlay(songId, url, title, artist, album, artworkUrl);
+                if (volume != null) svc.setVolume(volume.floatValue());
+                applyPendingEqualizerTo(svc);
+                svc.loadAndPlay(songId, url, title, artist, album, artworkUrl, youtubeId);
                 JSObject res = new JSObject();
                 res.put("started", true);
                 call.resolve(res);
             } else {
-                try {
-                    ctx.startService(new Intent(ctx, NotchMediaService.class));
-                } catch (Exception ignored) {}
                 mainHandler.postDelayed(() -> {
                     NotchMediaService bound = NotchMediaService.getInstance();
                     JSObject res = new JSObject();
                     if (bound != null) {
-                        bound.loadAndPlay(songId, url, title, artist, album, artworkUrl);
+                        if (volume != null) bound.setVolume(volume.floatValue());
+                        applyPendingEqualizerTo(bound);
+                        bound.loadAndPlay(songId, url, title, artist, album, artworkUrl, youtubeId);
                         res.put("started", true);
                     } else {
                         res.put("started", false);
@@ -225,6 +431,95 @@ public class NotchPlayerPlugin extends Plugin {
                     call.resolve(res);
                 }, 180);
             }
+        });
+    }
+
+    @PluginMethod
+    public void syncEqualizer(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("isEnabled", false));
+        String soundEffect = call.getString("soundEffect", "off");
+        Double preamp = call.getDouble("preamp", 0.0);
+        JSArray arr = call.getArray("bands");
+        double[] bands = new double[10];
+        if (arr != null) {
+            for (int i = 0; i < Math.min(10, arr.length()); i++) {
+                try {
+                    bands[i] = arr.getDouble(i);
+                } catch (Exception ignored) {}
+            }
+        }
+        Integer bassBoostObj = call.getInt("bassBoost", 0);
+        Integer clarityBoostObj = call.getInt("clarityBoost", 0);
+        Integer spatialWidthObj = call.getInt("spatialWidth", 0);
+        Integer ambienceObj = call.getInt("ambience", 0);
+        int bassBoost = bassBoostObj != null ? bassBoostObj : 0;
+        int clarityBoost = clarityBoostObj != null ? clarityBoostObj : 0;
+        int spatialWidth = spatialWidthObj != null ? spatialWidthObj : 0;
+        int ambience = ambienceObj != null ? ambienceObj : 0;
+        boolean loudnessHd = Boolean.TRUE.equals(call.getBoolean("isLoudnessHD", false));
+
+        eqEnabled = enabled;
+        eqSoundEffect = soundEffect != null ? soundEffect : "off";
+        eqPreampDb = preamp != null ? preamp : 0.0;
+        eqBandsDb = bands;
+        eqBassBoost = bassBoost;
+        eqClarityBoost = clarityBoost;
+        eqSpatialWidth = spatialWidth;
+        eqAmbience = ambience;
+        eqLoudnessHd = loudnessHd;
+
+        mainHandler.post(() -> {
+            NotchMediaService svc = NotchMediaService.getInstance();
+            if (svc != null) {
+                applyPendingEqualizerTo(svc);
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setNativeQueue(PluginCall call) {
+        JSArray arr = call.getArray("items");
+        Integer currentIndexObj = call.getInt("currentIndex", 0);
+        int currentIndex = currentIndexObj != null ? currentIndexObj : 0;
+        String repeatMode = call.getString("repeatMode", "off");
+        boolean isShuffled = Boolean.TRUE.equals(call.getBoolean("isShuffled", false));
+
+        List<NotchMediaService.NativeQueueItem> list = new ArrayList<>();
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                try {
+                    JSONObject obj = arr.getJSONObject(i);
+                    if (obj == null) continue;
+                    list.add(new NotchMediaService.NativeQueueItem(
+                        obj.optString("songId", ""),
+                        obj.optString("url", ""),
+                        obj.optString("youtubeId", ""),
+                        obj.optString("title", "Music-fy"),
+                        obj.optString("artist", "Streaming"),
+                        obj.optString("album", "Music-fy Cloud"),
+                        obj.optString("artworkUrl", "")
+                    ));
+                } catch (Exception ignored) {}
+            }
+        }
+
+        mainHandler.post(() -> {
+            NotchMediaService svc = NotchMediaService.getInstance();
+            if (svc != null) {
+                svc.setNativeQueue(list, currentIndex, repeatMode, isShuffled);
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setNativeVolume(PluginCall call) {
+        Double vol = call.getDouble("volume", 1.0);
+        mainHandler.post(() -> {
+            NotchMediaService svc = NotchMediaService.getInstance();
+            if (svc != null && vol != null) svc.setVolume(vol.floatValue());
+            call.resolve();
         });
     }
 
@@ -275,114 +570,17 @@ public class NotchPlayerPlugin extends Plugin {
             return;
         }
 
-        CachedYtStream cached = ytDirectCache.get(videoId);
-        if (cached != null && System.currentTimeMillis() < cached.expiresAt) {
-            JSObject res = new JSObject();
-            res.put("ok", true);
-            res.put("url", cached.url);
-            res.put("durationSeconds", cached.durationSeconds);
-            call.resolve(res);
-            return;
-        }
-
         ytExecutor.execute(() -> {
-            HttpURLConnection conn = null;
-            try {
-                URL endpoint = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
-                conn = (HttpURLConnection) endpoint.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(9000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip");
-
-                JSONObject client = new JSONObject();
-                client.put("clientName", "ANDROID");
-                client.put("clientVersion", "20.10.38");
-                client.put("androidSdkVersion", 34);
-                JSONObject context = new JSONObject();
-                context.put("client", client);
-                JSONObject payload = new JSONObject();
-                payload.put("videoId", videoId);
-                payload.put("contentCheckOk", true);
-                payload.put("racyCheckOk", true);
-                payload.put("context", context);
-
-                byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(bodyBytes);
-                }
-
-                if (conn.getResponseCode() != 200) {
-                    JSObject res = new JSObject();
-                    res.put("ok", false);
-                    call.resolve(res);
-                    return;
-                }
-
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                }
-
-                JSONObject data = new JSONObject(sb.toString());
-                JSONObject status = data.optJSONObject("playabilityStatus");
-                if (status == null || !"OK".equals(status.optString("status"))) {
-                    JSObject res = new JSObject();
-                    res.put("ok", false);
-                    call.resolve(res);
-                    return;
-                }
-
-                JSONObject sd = data.optJSONObject("streamingData");
-                JSONArray formats = sd != null ? sd.optJSONArray("formats") : null;
-                String bestUrl = null;
-                if (formats != null) {
-                    for (int i = 0; i < formats.length(); i++) {
-                        JSONObject f = formats.optJSONObject(i);
-                        if (f == null) continue;
-                        String u = f.optString("url", "");
-                        if (f.optInt("itag") == 18 && u.startsWith("http")) {
-                            bestUrl = u;
-                            break;
-                        }
-                        if (bestUrl == null && f.optString("mimeType", "").contains("mp4") && u.startsWith("http")) {
-                            bestUrl = u;
-                        }
-                    }
-                }
-
-                if (bestUrl == null) {
-                    JSObject res = new JSObject();
-                    res.put("ok", false);
-                    call.resolve(res);
-                    return;
-                }
-
-                JSONObject vd = data.optJSONObject("videoDetails");
-                int dur = 210;
-                if (vd != null) {
-                    try {
-                        int parsed = Integer.parseInt(vd.optString("lengthSeconds", "210"));
-                        if (parsed > 0) dur = parsed;
-                    } catch (Exception ignored) {}
-                }
-
-                ytDirectCache.put(videoId, new CachedYtStream(bestUrl, dur, System.currentTimeMillis() + 90L * 60L * 1000L));
-                JSObject res = new JSObject();
+            CachedYtResult result = resolveYoutubeUrlSync(videoId);
+            JSObject res = new JSObject();
+            if (result != null && result.url != null) {
                 res.put("ok", true);
-                res.put("url", bestUrl);
-                res.put("durationSeconds", dur);
-                call.resolve(res);
-            } catch (Exception e) {
-                JSObject res = new JSObject();
+                res.put("url", result.url);
+                res.put("durationSeconds", result.durationSeconds);
+            } else {
                 res.put("ok", false);
-                call.resolve(res);
-            } finally {
-                if (conn != null) conn.disconnect();
             }
+            call.resolve(res);
         });
     }
 }

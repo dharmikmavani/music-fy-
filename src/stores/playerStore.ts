@@ -41,6 +41,7 @@ interface PlayerStore {
   clearQueue: () => void
   updateSongSource: (songId: string, patch: Partial<Song>) => void
   updateQueueTrackSource: (songId: string, patch: Partial<Song>) => void
+  syncNativeTrackIndex: (songId: string, index?: number) => void
 }
 
 function toQueueItem(song: Song): QueueItem {
@@ -252,6 +253,25 @@ export const usePlayerStore = create<PlayerStore>()(
             originalQueue: s.originalQueue.map(patchItem),
           }
         })
+      },
+
+      syncNativeTrackIndex: (songId, index) => {
+        const { queue } = get()
+        const found = queue.findIndex((s) => s.id === songId)
+        const resolvedIdx =
+          found >= 0
+            ? found
+            : typeof index === 'number' && index >= 0 && index < queue.length
+            ? index
+            : -1
+        if (resolvedIdx >= 0 && queue[resolvedIdx]) {
+          set({
+            currentSong: queue[resolvedIdx],
+            currentIndex: resolvedIdx,
+            currentTime: 0,
+            isPlaying: true,
+          })
+        }
       },
     }),
     {
