@@ -65,6 +65,8 @@ public class NotchOverlayManager {
     private ImageView expandedArt;
     private WaveformView collapsedWave;
     private WaveformView expandedWave;
+    private TextView collapsedTitle;
+    private TextView collapsedArtist;
     private TextView expandedTitle;
     private TextView expandedArtist;
     private ControlIconView playPauseIcon;
@@ -238,7 +240,7 @@ public class NotchOverlayManager {
             return false;
         });
 
-        // ─── Collapsed Hardware-Notch Hug Capsule ───
+        // ─── Collapsed Hardware-Notch Hug Capsule (Wide Dynamic Island Proportions) ───
         collapsedView = new LinearLayout(appContext);
         collapsedView.setOrientation(LinearLayout.HORIZONTAL);
         collapsedView.setGravity(Gravity.CENTER_VERTICAL);
@@ -249,7 +251,13 @@ public class NotchOverlayManager {
         collapsedBg.setCornerRadius(dp(999));
         collapsedBg.setStroke(dp(1), 0x44FFFFFF);
         collapsedView.setBackground(collapsedBg);
-        collapsedView.setPadding(dp(5), dp(4), dp(6), dp(4));
+        collapsedView.setPadding(dp(8), dp(4), dp(9), dp(4));
+
+        // Left symmetric wing: Artwork + Track Title
+        LinearLayout leftWing = new LinearLayout(appContext);
+        leftWing.setOrientation(LinearLayout.HORIZONTAL);
+        leftWing.setGravity(Gravity.CENTER_VERTICAL);
+        collapsedView.addView(leftWing, new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         collapsedArt = new ImageView(appContext);
         collapsedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -259,14 +267,40 @@ public class NotchOverlayManager {
         collapsedArt.setBackground(circleClip);
         collapsedArt.setClipToOutline(true);
         LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(24), dp(24));
-        collapsedView.addView(collapsedArt, artLp);
+        leftWing.addView(collapsedArt, artLp);
+
+        collapsedTitle = new TextView(appContext);
+        collapsedTitle.setTextColor(Color.WHITE);
+        collapsedTitle.setTextSize(10.5f);
+        collapsedTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        collapsedTitle.setSingleLine(true);
+        collapsedTitle.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams cTitleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cTitleLp.setMarginStart(dp(6));
+        leftWing.addView(collapsedTitle, cTitleLp);
 
         cutoutSpacer = new View(appContext);
-        collapsedView.addView(cutoutSpacer, new LinearLayout.LayoutParams(dp(40), dp(24)));
+        collapsedView.addView(cutoutSpacer, new LinearLayout.LayoutParams(dp(38), dp(24)));
+
+        // Right symmetric wing: Artist label + Animated Red Waveform
+        LinearLayout rightWing = new LinearLayout(appContext);
+        rightWing.setOrientation(LinearLayout.HORIZONTAL);
+        rightWing.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        collapsedView.addView(rightWing, new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        collapsedArtist = new TextView(appContext);
+        collapsedArtist.setTextColor(0xB8FFFFFF);
+        collapsedArtist.setTextSize(10f);
+        collapsedArtist.setSingleLine(true);
+        collapsedArtist.setEllipsize(TextUtils.TruncateAt.END);
+        collapsedArtist.setGravity(Gravity.END);
+        LinearLayout.LayoutParams cArtistLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cArtistLp.setMarginEnd(dp(6));
+        rightWing.addView(collapsedArtist, cArtistLp);
 
         collapsedWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
-        LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(dp(24), dp(16));
-        collapsedView.addView(collapsedWave, waveLp);
+        LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(dp(26), dp(16));
+        rightWing.addView(collapsedWave, waveLp);
 
         final float[] touchDown = new float[2];
         collapsedView.setOnTouchListener((v, event) -> {
@@ -459,7 +493,7 @@ public class NotchOverlayManager {
 
         if (cutoutSpacer != null) {
             ViewGroup.LayoutParams spLp = cutoutSpacer.getLayoutParams();
-            int gapWidth = cutout != null ? Math.max(cutout.width() + dp(10), dp(34)) : dp(10);
+            int gapWidth = cutout != null ? Math.max(cutout.width() + dp(12), dp(36)) : dp(20);
             int pillHeight = cutout != null ? Math.max(cutout.height() + dp(6), dp(32)) : dp(32);
             if (spLp != null) {
                 spLp.width = gapWidth;
@@ -474,7 +508,7 @@ public class NotchOverlayManager {
         }
 
         if (isExpanded) {
-            int expandedW = Math.min(dp(320), screenW - dp(24));
+            int expandedW = Math.min(dp(336), screenW - dp(20));
             if (expandedView != null && expandedView.getLayoutParams() != null) {
                 expandedView.getLayoutParams().width = expandedW;
             }
@@ -515,6 +549,8 @@ public class NotchOverlayManager {
     }
 
     private void updateTextAndIcons() {
+        if (collapsedTitle != null) collapsedTitle.setText(currentTitle);
+        if (collapsedArtist != null) collapsedArtist.setText(currentArtist);
         if (expandedTitle != null) expandedTitle.setText(currentTitle);
         if (expandedArtist != null) expandedArtist.setText(currentArtist);
         if (playPauseIcon != null) {
