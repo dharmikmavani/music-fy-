@@ -18,7 +18,7 @@ export async function handler(event) {
     const apiUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=${limit}&p=1&q=${encodeURIComponent(query)}`
     const res = await fetch(apiUrl, {
       headers: SAAVN_HEADERS,
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(8000),
     })
 
     if (res.ok) {

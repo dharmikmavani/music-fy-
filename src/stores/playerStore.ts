@@ -76,6 +76,7 @@ export const usePlayerStore = create<PlayerStore>()(
         if (idx < 0) idx = 0
         const queueItems = normalized.map(toQueueItem)
         const isSameSong = get().currentSong?.id === song.id
+        const nextDur = song.duration_seconds && song.duration_seconds > 0 ? song.duration_seconds : 0
         set((s) => ({
           currentSong: song,
           queue: queueItems,
@@ -83,6 +84,7 @@ export const usePlayerStore = create<PlayerStore>()(
           currentIndex: idx,
           isPlaying: true,
           currentTime: 0,
+          duration: nextDur,
           playActionSeq: s.playActionSeq + 1,
           seekToZeroSeq: isSameSong ? s.seekToZeroSeq + 1 : s.seekToZeroSeq,
         }))
@@ -90,13 +92,16 @@ export const usePlayerStore = create<PlayerStore>()(
 
       playQueue: (songs, startIndex = 0) => {
         const queueItems = songs.map(toQueueItem)
+        const target = songs[startIndex] || null
+        const nextDur = target?.duration_seconds && target.duration_seconds > 0 ? target.duration_seconds : 0
         set((s) => ({
           queue: queueItems,
           originalQueue: queueItems,
-          currentSong: songs[startIndex] || null,
+          currentSong: target,
           currentIndex: startIndex,
           isPlaying: true,
           currentTime: 0,
+          duration: nextDur,
           playActionSeq: s.playActionSeq + 1,
         }))
       },
@@ -104,11 +109,17 @@ export const usePlayerStore = create<PlayerStore>()(
       togglePlay: () => set((s) => ({ isPlaying: !s.isPlaying })),
 
       playNext: () => {
-        const { queue, currentIndex, isShuffled, playActionSeq, seekToZeroSeq } = get()
+        const { queue, currentIndex, isShuffled, playActionSeq, seekToZeroSeq, currentSong, duration } = get()
         if (!queue.length) return
 
         if (queue.length === 1) {
-          set({ currentTime: 0, isPlaying: true, seekToZeroSeq: seekToZeroSeq + 1, playActionSeq: playActionSeq + 1 })
+          set({
+            currentTime: 0,
+            duration: currentSong?.duration_seconds && currentSong.duration_seconds > 0 ? currentSong.duration_seconds : duration,
+            isPlaying: true,
+            seekToZeroSeq: seekToZeroSeq + 1,
+            playActionSeq: playActionSeq + 1,
+          })
           return
         }
 
@@ -121,11 +132,13 @@ export const usePlayerStore = create<PlayerStore>()(
           nextIndex = 0
         }
         const nextSong = queue[nextIndex]
-        const isSameSong = nextSong?.id === get().currentSong?.id
+        const isSameSong = nextSong?.id === currentSong?.id
+        const nextDur = nextSong?.duration_seconds && nextSong.duration_seconds > 0 ? nextSong.duration_seconds : 0
         set({
           currentSong: nextSong,
           currentIndex: nextIndex,
           currentTime: 0,
+          duration: nextDur,
           isPlaying: true,
           playActionSeq: playActionSeq + 1,
           seekToZeroSeq: isSameSong ? seekToZeroSeq + 1 : seekToZeroSeq,
@@ -133,10 +146,16 @@ export const usePlayerStore = create<PlayerStore>()(
       },
 
       advanceOnEnd: () => {
-        const { queue, currentIndex, repeatMode, isShuffled, playActionSeq, seekToZeroSeq } = get()
+        const { queue, currentIndex, repeatMode, isShuffled, playActionSeq, seekToZeroSeq, currentSong, duration } = get()
         if (!queue.length) return
         if (repeatMode === 'one') {
-          set({ currentTime: 0, isPlaying: true, seekToZeroSeq: seekToZeroSeq + 1, playActionSeq: playActionSeq + 1 })
+          set({
+            currentTime: 0,
+            duration: currentSong?.duration_seconds && currentSong.duration_seconds > 0 ? currentSong.duration_seconds : duration,
+            isPlaying: true,
+            seekToZeroSeq: seekToZeroSeq + 1,
+            playActionSeq: playActionSeq + 1,
+          })
           return
         }
         let nextIndex = currentIndex + 1
@@ -152,11 +171,13 @@ export const usePlayerStore = create<PlayerStore>()(
           }
         }
         const nextSong = queue[nextIndex]
-        const isSameSong = nextSong?.id === get().currentSong?.id
+        const isSameSong = nextSong?.id === currentSong?.id
+        const nextDur = nextSong?.duration_seconds && nextSong.duration_seconds > 0 ? nextSong.duration_seconds : 0
         set({
           currentSong: nextSong,
           currentIndex: nextIndex,
           currentTime: 0,
+          duration: nextDur,
           isPlaying: true,
           playActionSeq: playActionSeq + 1,
           seekToZeroSeq: isSameSong ? seekToZeroSeq + 1 : seekToZeroSeq,
@@ -164,7 +185,7 @@ export const usePlayerStore = create<PlayerStore>()(
       },
 
       playPrev: () => {
-        const { queue, currentIndex, currentTime, repeatMode, playActionSeq, seekToZeroSeq } = get()
+        const { queue, currentIndex, currentTime, repeatMode, playActionSeq, seekToZeroSeq, currentSong } = get()
         if (!queue.length) return
         if (currentTime > 3) {
           set({ currentTime: 0, isPlaying: true, seekToZeroSeq: seekToZeroSeq + 1 })
@@ -175,12 +196,14 @@ export const usePlayerStore = create<PlayerStore>()(
           prevIndex = repeatMode === 'all' && queue.length > 1 ? queue.length - 1 : 0
         }
         const prevSong = queue[prevIndex]
-        const isSameSong = prevSong?.id === get().currentSong?.id
+        const isSameSong = prevSong?.id === currentSong?.id
         if (prevSong) {
+          const nextDur = prevSong.duration_seconds && prevSong.duration_seconds > 0 ? prevSong.duration_seconds : 0
           set({
             currentSong: prevSong,
             currentIndex: prevIndex,
             currentTime: 0,
+            duration: nextDur,
             isPlaying: true,
             playActionSeq: playActionSeq + 1,
             seekToZeroSeq: isSameSong || prevIndex === 0 ? seekToZeroSeq + 1 : seekToZeroSeq,
@@ -236,8 +259,13 @@ export const usePlayerStore = create<PlayerStore>()(
           if (!s.currentSong || s.currentSong.id !== songId) return s
           const updatedCurrent = { ...s.currentSong, ...patch }
           const patchItem = (item: QueueItem) => (item.id === songId ? { ...item, ...patch } : item)
+          const nextDur =
+            patch.duration_seconds && patch.duration_seconds > 1
+              ? patch.duration_seconds
+              : s.duration
           return {
             currentSong: updatedCurrent,
+            duration: nextDur,
             queue: s.queue.map(patchItem),
             originalQueue: s.originalQueue.map(patchItem),
           }
@@ -247,8 +275,13 @@ export const usePlayerStore = create<PlayerStore>()(
       updateQueueTrackSource: (songId, patch) => {
         set((s) => {
           const patchItem = (item: QueueItem) => (item.id === songId ? { ...item, ...patch } : item)
+          const nextDur =
+            s.currentSong?.id === songId && patch.duration_seconds && patch.duration_seconds > 1
+              ? patch.duration_seconds
+              : s.duration
           return {
             currentSong: s.currentSong?.id === songId ? { ...s.currentSong, ...patch } : s.currentSong,
+            duration: nextDur,
             queue: s.queue.map(patchItem),
             originalQueue: s.originalQueue.map(patchItem),
           }
@@ -265,10 +298,12 @@ export const usePlayerStore = create<PlayerStore>()(
             ? index
             : -1
         if (resolvedIdx >= 0 && queue[resolvedIdx]) {
+          const target = queue[resolvedIdx]
           set({
-            currentSong: queue[resolvedIdx],
+            currentSong: target,
             currentIndex: resolvedIdx,
             currentTime: 0,
+            duration: target.duration_seconds && target.duration_seconds > 0 ? target.duration_seconds : 0,
             isPlaying: true,
           })
         }

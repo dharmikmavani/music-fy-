@@ -235,10 +235,18 @@ export function SearchPage() {
   const handlePlayWorldwideTrack = (track: StreamingTrack) => {
     const playableSong = streamingTrackToSong(track)
 
-    // Build queue from: 1) worldwide search results, 2) the curated chart this track belongs to, or 3) single track
-    const sourceList: StreamingTrack[] = worldwideSongs.length > 0
-      ? worldwideSongs
-      : findChartListForTrack(track)
+    const filteredWorldwide =
+      sourceFilter === 'all'
+        ? worldwideSongs
+        : worldwideSongs.filter((t) => t.source === sourceFilter)
+
+    // Build queue from: 1) active worldwide search list, 2) curated chart, or 3) single track
+    const sourceList: StreamingTrack[] =
+      filteredWorldwide.length > 0
+        ? filteredWorldwide
+        : worldwideSongs.length > 0
+        ? worldwideSongs
+        : findChartListForTrack(track)
 
     if (sourceList.length === 0) {
       playSong(playableSong, [playableSong])
@@ -380,6 +388,41 @@ export function SearchPage() {
           <Link to="/songs" className="px-3.5 py-1.5 rounded-xl bg-[#fa2d48] text-white font-bold text-xs flex items-center gap-1 shadow-md hover:scale-105 active:scale-95 transition-all flex-shrink-0">
             <span>View Library</span>
           </Link>
+        </div>
+      )}
+
+      {/* IN YOUR CLOUD LIBRARY MATCHES (Surface immediately above online search!) */}
+      {filteredLocalSongs.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-base font-bold text-brand-text flex items-center gap-2">
+            <Music2 size={18} className="text-[#fa2d48]" />
+            <span>In Your Cloud Library ({filteredLocalSongs.length})</span>
+          </h2>
+          <div className="glass rounded-2xl border border-brand-border/50 divide-y divide-white/5 relative">
+            {filteredLocalSongs.map((song, i) => (
+              <SongRow key={song.id} song={song} index={i} queue={filteredLocalSongs} showAlbum />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {filteredLocalAlbums.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="text-base font-bold text-brand-text flex items-center gap-2">
+            <Disc3 size={18} className="text-[#fa2d48]" />
+            <span>Albums In Your Library ({filteredLocalAlbums.length})</span>
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+            {filteredLocalAlbums.map((album) => <AlbumCard key={album.id} album={album as Album} />)}
+          </div>
+        </section>
+      )}
+
+      {/* EMPTY SEARCH NOTICE */}
+      {q.length >= 2 && !isLink && !isWorldwideLoading && worldwideSongs.length === 0 && filteredLocalSongs.length === 0 && worldwideArtists.length === 0 && worldwideAlbums.length === 0 && (
+        <div className="glass rounded-3xl p-8 text-center border border-brand-border/60 space-y-2">
+          <p className="text-sm font-bold text-brand-text">No songs matched "{deferredQuery.trim()}"</p>
+          <p className="text-xs text-brand-muted">Check spelling or try searching song title + singer name.</p>
         </div>
       )}
 
@@ -596,34 +639,7 @@ export function SearchPage() {
         </section>
       )}
 
-      {/* IN YOUR CLOUD LIBRARY MATCHES */}
-      {filteredLocalSongs.length > 0 && (
-        <section className="space-y-3 pt-4 border-t border-white/10">
-          <h2 className="text-base font-bold text-brand-text flex items-center gap-2">
-            <Music2 size={18} className="text-[#fa2d48]" />
-            <span>In Your Cloud Library ({filteredLocalSongs.length})</span>
-          </h2>
-          <div className="glass rounded-2xl border border-brand-border/50 divide-y divide-white/5 relative">
-            {filteredLocalSongs.map((song, i) => (
-              <SongRow key={song.id} song={song} index={i} queue={filteredLocalSongs} showAlbum />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {filteredLocalAlbums.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-base font-bold text-brand-text flex items-center gap-2">
-            <Disc3 size={18} className="text-[#fa2d48]" />
-            <span>Albums In Your Library ({filteredLocalAlbums.length})</span>
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {filteredLocalAlbums.map((album) => <AlbumCard key={album.id} album={album as Album} />)}
-          </div>
-        </section>
-      )}
-
-      {/* APPLE MUSIC / SPOTIFY STYLE LIVE EXPLORE & CHARTS HUB (When query is empty) */}
+      <StreamingAlbumModal album={selectedAlbum} onClose={() => setSelectedAlbum(null)} />
       {!q && !isLink && (
         <section className="space-y-5 pt-2 animate-in fade-in duration-300">
           {/* Section Header + Top 10 / 50 / 100 Selector */}

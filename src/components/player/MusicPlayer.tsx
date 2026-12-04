@@ -263,7 +263,8 @@ export function MusicPlayer() {
         undefined
 
       // On Android APK, resolve /api/yt-audio?id= directly on-device via YouTube ANDROID client
-      // so playback & seeking hit Google CDN directly (~150ms seek, works even without VITE_API_BASE_URL!)
+      // If that videoId has no progressive stream (e.g. YT Music Art Track), seamlessly upgrade via JioSaavn/official audio!
+      let resolvedTrackDuration = 0
       if (isAndroidNative && rawUrl.includes('/api/yt-audio')) {
         const vid = rawUrl.match(/[?&]id=([a-zA-Z0-9_-]{11})/)?.[1]
         if (vid) {
@@ -271,15 +272,55 @@ export function MusicPlayer() {
           if (usePlayerStore.getState().currentSong?.id !== song.id) return
           if (direct?.url) {
             playbackUrl = direct.url
-          } else if (!getApiBaseUrl()) {
-            // No backend URL configured & direct YT failed -> trigger JioSaavn/YT alternate recovery
+            if (direct.durationSeconds && direct.durationSeconds > 1) {
+              resolvedTrackDuration = direct.durationSeconds
+            }
+          } else {
             const recovered = await resolveFullTrackStream(song.title, song.artist)
             if (usePlayerStore.getState().currentSong?.id !== song.id) return
-            if (recovered?.streamUrl && !recovered.streamUrl.startsWith('youtube:') && !recovered.streamUrl.startsWith('/api/')) {
+            if (recovered?.streamUrl && recovered.streamUrl.includes('/api/yt-audio')) {
+              const newVid = recovered.streamUrl.match(/[?&]id=([a-zA-Z0-9_-]{11})/)?.[1]
+              if (newVid && newVid !== vid) {
+                const newDirect = await resolveAndroidDirectYoutube(newVid)
+                if (usePlayerStore.getState().currentSong?.id !== song.id) return
+                if (newDirect?.url) {
+                  playbackUrl = newDirect.url
+                  resolvedTrackDuration = newDirect.durationSeconds || recovered.durationSeconds || 0
+                }
+              }
+            } else if (recovered?.streamUrl && recovered.streamUrl.startsWith('http')) {
               playbackUrl = recovered.streamUrl
+              resolvedTrackDuration = recovered.durationSeconds || 0
+              usePlayerStore.getState().updateSongSource(song.id, {
+                file_path: playbackUrl,
+                duration_seconds: resolvedTrackDuration || song.duration_seconds,
+              })
+            } else if (recovered?.streamUrl && recovered.streamUrl.startsWith('youtube:') && !recovered.streamUrl.startsWith('youtube:search:')) {
+              const fallbackVid = recovered.streamUrl.replace('youtube:', '').trim()
+              const fallbackDirect = await resolveAndroidDirectYoutube(fallbackVid)
+              if (usePlayerStore.getState().currentSong?.id !== song.id) return
+              if (fallbackDirect?.url) {
+                playbackUrl = fallbackDirect.url
+                resolvedTrackDuration = fallbackDirect.durationSeconds || recovered.durationSeconds || 0
+              }
             }
           }
         }
+      }
+
+      if (resolvedTrackDuration > 1 && usePlayerStore.getState().currentSong?.id === song.id) {
+        setDuration(resolvedTrackDuration)
+      }
+
+      if (isAndroidNative && !playbackUrl.startsWith('http')) {
+        if (nativeAndroidPlayingRef.current) {
+          nativeAndroidPlayingRef.current = false
+          nativeStartedKeyRef.current = ''
+          stopAndroidNativeAudio()
+        }
+        clearBufferingSoon()
+        toast.error(`Could not load audio for "${song.title}"`, { id: 'stream-unavailable' })
+        return
       }
 
       const url = playbackUrl
@@ -884,9 +925,14 @@ export function MusicPlayer() {
           }
           break
         case 'timeUpdate':
-          if (!isDraggingRef.current && nativeAndroidPlayingRef.current && typeof ev.position === 'number') {
-            if (typeof ev.duration === 'number' && ev.duration > 0) {
-              if (Math.abs(ev.duration - (store.duration || 0)) > 1) {
+          if (
+            !isDraggingRef.current &&
+            nativeAndroidPlayingRef.current &&
+            typeof ev.position === 'number' &&
+            (!ev.songId || ev.songId === store.currentSong?.id)
+          ) {
+            if (typeof ev.duration === 'number' && ev.duration > 1.5) {
+              if (Math.abs(ev.duration - (store.duration || 0)) > 0.8) {
                 setDuration(ev.duration)
               }
             }
@@ -1197,8 +1243,19 @@ export function MusicPlayer() {
       return
     }
 
+    const nextDur = currentSong.duration_seconds && currentSong.duration_seconds > 0 ? currentSong.duration_seconds : 0
     setCurrentTime(0)
+    setDuration(nextDur)
+    if (seekRef.current) {
+      seekRef.current.style.background = 'linear-gradient(to right, #fa2d48 0%, rgba(255, 255, 255, 0.15) 0%)'
+    }
     beginSrcSwap()
+    const needsAsyncResolve = !signedUrl || isYouTubeTrack || signedUrl.includes('/api/yt-audio')
+    if (needsAsyncResolve && nativeAndroidPlayingRef.current && nativeAlreadyPlayingSongIdRef.current !== currentSong.id) {
+      nativeAndroidPlayingRef.current = false
+      nativeStartedKeyRef.current = ''
+      stopAndroidNativeAudio()
+    }
     if (!signedUrl) {
       if (nativeAndroidPlayingRef.current && nativeAlreadyPlayingSongIdRef.current !== currentSong.id) {
         nativeAndroidPlayingRef.current = false
@@ -1225,7 +1282,7 @@ export function MusicPlayer() {
     if (ytPlayerRef.current?.stopVideo) {
       try { ytPlayerRef.current.stopVideo() } catch {}
     }
-  }, [currentSong?.id, playActionSeq, beginSrcSwap, setCurrentTime, clearBufferingSoon, getActiveAudio])
+  }, [currentSong?.id, playActionSeq, beginSrcSwap, setCurrentTime, setDuration, clearBufferingSoon, getActiveAudio])
 
   // 1c. Apply immediate seek-to-zero when Previous (>3s) or repeat/replay triggers
   useEffect(() => {
@@ -1677,7 +1734,9 @@ export function MusicPlayer() {
               else if (typeof ytPlayerRef.current.pauseVideo === 'function') ytPlayerRef.current.pauseVideo()
             } catch {}
           }
-          loadDirectAudioStream(full.streamUrl, latestState.currentSong || currentSong, usePlayerStore.getState().isPlaying)
+          if (full.streamUrl.includes('/api/yt-audio') || full.streamUrl.startsWith('http')) {
+            loadDirectAudioStream(full.streamUrl, latestState.currentSong || currentSong, usePlayerStore.getState().isPlaying)
+          }
           const resolvedMime =
             full.codec === 'm4a' || full.streamUrl.includes('.mp4') || full.streamUrl.includes('yt-audio')
               ? 'audio/mp4'
@@ -1708,7 +1767,17 @@ export function MusicPlayer() {
               .then(() => {})
           }
         } else if (full.streamUrl && full.streamUrl.startsWith('youtube:')) {
-          // Emergency off-screen fallback only if BOTH JioSaavn AND /api/yt-audio failed
+          const fallbackId = extractYouTubeId(full.streamUrl)
+          if (fallbackId && isNativeApp() && getNativePlatform() === 'android') {
+            loadDirectAudioStream(`/api/yt-audio?id=${fallbackId}`, latestState.currentSong || currentSong, usePlayerStore.getState().isPlaying)
+            return
+          }
+          if (!fallbackId) {
+            clearBufferingSoon()
+            toast.error(`Could not find full audio for "${targetTitle}"`, { id: 'yt-resolve-fail' })
+            return
+          }
+          // Emergency off-screen web fallback only if BOTH JioSaavn AND /api/yt-audio failed
           const activeAudio = getActiveAudio()
           if (activeAudio && currentLoadedSrcRef.current !== SILENT_AUDIO_1S) {
             beginSrcSwap()
@@ -1718,19 +1787,14 @@ export function MusicPlayer() {
             activeAudio.volume = 0.005
             if (latestState.isPlaying) activeAudio.play().catch(() => {})
           }
-          const fallbackId = extractYouTubeId(full.streamUrl)
-          if (fallbackId) {
-            if (isYtReadyRef.current && ytPlayerRef.current?.loadVideoById) {
-              pendingVideoIdRef.current = null
-              ytPlayerRef.current.loadVideoById({ videoId: fallbackId, startSeconds: 0 })
-              if (latestState.isPlaying) {
-                try { ytPlayerRef.current.playVideo() } catch {}
-              }
-            } else {
-              pendingVideoIdRef.current = fallbackId
+          if (isYtReadyRef.current && ytPlayerRef.current?.loadVideoById) {
+            pendingVideoIdRef.current = null
+            ytPlayerRef.current.loadVideoById({ videoId: fallbackId, startSeconds: 0 })
+            if (latestState.isPlaying) {
+              try { ytPlayerRef.current.playVideo() } catch {}
             }
           } else {
-            handleYouTubeFallback(latestState.currentSong, seqAtStart)
+            pendingVideoIdRef.current = fallbackId
           }
         }
       } catch {}
@@ -1740,7 +1804,7 @@ export function MusicPlayer() {
     return () => {
       cancelled = true
     }
-  }, [currentSong?.id, beginSrcSwap, getActiveAudio, syncEQEngineIfEnabled])
+  }, [currentSong?.id, playActionSeq, beginSrcSwap, getActiveAudio, syncEQEngineIfEnabled])
 
   const handleTimeUpdate = useCallback(
     (e: React.SyntheticEvent<HTMLAudioElement>) => {
@@ -1792,8 +1856,10 @@ export function MusicPlayer() {
       }
       if (!isYouTubeTrack) {
         const dur = e.currentTarget.duration
-        setDuration(dur)
-        updatePositionState()
+        if (Number.isFinite(dur) && dur > 1.5) {
+          setDuration(dur)
+          updatePositionState()
+        }
       }
     },
     [isYouTubeTrack, setDuration, updatePositionState, getActiveAudio]

@@ -137,7 +137,8 @@ public class NotchMediaService extends MediaSessionService {
         DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15000, 60000, 1200, 2500)
+            .setBufferDurationsMs(20000, 90000, 600, 2000)
+            .setBackBuffer(30000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
 
@@ -515,6 +516,7 @@ public class NotchMediaService extends MediaSessionService {
         String artworkUrl,
         String youtubeId
     ) {
+        progressHandler.removeCallbacks(progressTick);
         this.currentSongId = songId != null ? songId : "";
         this.currentYoutubeId = youtubeId != null ? youtubeId : "";
         this.currentTitle = title != null && !title.isEmpty() ? title : "Music-fy";
@@ -522,6 +524,7 @@ public class NotchMediaService extends MediaSessionService {
         this.currentAlbum = album != null && !album.isEmpty() ? album : "Music-fy Cloud";
         this.currentArtUrl = artworkUrl != null ? artworkUrl : "";
         this.handlingPlayback = true;
+        NotchPlayerPlugin.emitPlaybackProgress(this.currentSongId, 0.0, 0.0);
 
         ensureForegroundNotification();
         acquireLocks();

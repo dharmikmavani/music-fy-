@@ -7,7 +7,7 @@ export async function handler(event) {
     try {
       const embedRes = await fetch(`https://open.spotify.com/embed/track/${encodeURIComponent(trackId)}`, {
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         },
         signal: AbortSignal.timeout(4000),
       })
@@ -58,109 +58,79 @@ export async function handler(event) {
   try {
     let items = []
 
-    // 1. Try Spotify Web Player Anonymous Token
+    // 1. Deezer Global Catalog metadata -> ALWAYS paired with full-length studio resolver (`youtube:search:...`, NEVER 30s preview clip!)
     try {
-      const tokenRes = await fetch('https://open.spotify.com/get_access_token?reason=transport&productType=web_player', {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
+      const dzRes = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=20`, {
+        signal: AbortSignal.timeout(4500),
       })
-      if (tokenRes.ok) {
-        const tokenData = await tokenRes.json()
-        const token = tokenData.accessToken
-        if (token) {
-          const spRes = await fetch(
-            `https://api.spotify.com/v1/search?type=track&limit=15&q=${encodeURIComponent(query.trim())}`,
-            {
-              headers: {
-                Authorization: `Bearer ${token}`,
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              },
-            }
-          )
-          if (spRes.ok) {
-            const spData = await spRes.json()
-            const spItems = spData.tracks?.items || []
-            items = spItems.map((track) => ({
-              id: `spotify_${track.id}`,
-              title: track.name,
-              artist: (track.artists || []).map((a) => a.name).join(', ') || 'Spotify Artist',
-              album: track.album?.name || 'Spotify Single',
-              artworkUrl:
-                track.album?.images?.[0]?.url ||
-                '/apple-touch-icon.png',
-              durationSeconds: Math.round((track.duration_ms || 210000) / 1000),
-              releaseYear: track.album?.release_date
-                ? parseInt(track.album.release_date.split('-')[0])
-                : new Date().getFullYear(),
-              genre: 'Spotify Master',
-              source: 'spotify',
-              streamUrl: `youtube:search:${track.name} ${(track.artists || []).map((a) => a.name).join(' ')}`,
-              previewUrl: track.preview_url,
-              qualityBadge: 'Spotify Lossless Master',
-            }))
-          }
-        }
+      if (dzRes.ok) {
+        const dzData = await dzRes.json()
+        const dzItems = dzData.data || []
+        items = dzItems.map((track) => ({
+          id: `spotify_${track.id}`,
+          title: track.title,
+          artist: track.artist?.name || 'Spotify Artist',
+          album: track.album?.title || 'Spotify Stream',
+          artworkUrl: track.album?.cover_big || track.album?.cover_medium || '/apple-touch-icon.png',
+          durationSeconds: track.duration || 210,
+          releaseYear: new Date().getFullYear(),
+          genre: 'Spotify Master',
+          source: 'spotify',
+          streamUrl: `youtube:search:${track.title} ${track.artist?.name || ''}`,
+          previewUrl: track.preview,
+          qualityBadge: 'Spotify Lossless Master',
+        }))
       }
-    } catch (e) {
-      // Continue to Deezer fallback
-    }
+    } catch {}
 
-    // 2. Global Catalog Fallback (Deezer -> JioSaavn 320k / Apple Music)
+    // 2. Fallback to iTunes US + IN global metadata + full-length resolver when Deezer times out in restricted regions
     if (items.length === 0) {
       try {
-        const dzRes = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(query.trim())}&limit=15`, {
-          signal: AbortSignal.timeout(3000),
-        })
-        if (dzRes.ok) {
-          const dzData = await dzRes.json()
-          const dzItems = dzData.data || []
-          items = dzItems.map((track) => ({
-            id: `spotify_${track.id}`,
-            title: track.title,
-            artist: track.artist?.name || 'Spotify Artist',
-            album: track.album?.title || 'Spotify Stream',
-            artworkUrl:
-              track.album?.cover_big ||
-              track.album?.cover_medium ||
-              '/apple-touch-icon.png',
-            durationSeconds: track.duration || 210,
-            releaseYear: new Date().getFullYear(),
-            genre: 'Spotify Master',
+        const itRes = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=20`,
+          { signal: AbortSignal.timeout(7000) }
+        )
+        if (itRes.ok) {
+          const itData = await itRes.json()
+          items = (itData?.results || []).map((track) => ({
+            id: `spotify_it_${track.trackId}`,
+            title: track.trackName,
+            artist: track.artistName || 'Spotify Artist',
+            album: track.collectionName || 'Spotify Stream',
+            artworkUrl: String(track.artworkUrl100 || '/apple-touch-icon.png').replace('100x100bb', '600x600bb'),
+            durationSeconds: Math.round((track.trackTimeMillis || 210000) / 1000),
+            releaseYear: track.releaseDate ? parseInt(track.releaseDate.slice(0, 4), 10) : new Date().getFullYear(),
+            genre: track.primaryGenreName || 'Spotify Master',
             source: 'spotify',
-            streamUrl: track.preview || `youtube:search:${track.title} ${track.artist?.name || ''}`,
-            previewUrl: track.preview,
+            streamUrl: `youtube:search:${track.trackName} ${track.artistName || ''}`,
+            previewUrl: track.previewUrl,
             qualityBadge: 'Spotify Lossless Master',
           }))
         }
       } catch {}
     }
 
-    // 3. Always return playable Apple/JioSaavn studio tracks under Spotify feed if Deezer/Spotify blocked in region
+    // 3. Final fallback: JioSaavn 320k studio tracks mapped cleanly if both Deezer and iTunes failed
     if (items.length === 0) {
       try {
         const { handler: saavnHandler } = await import('./saavn-search.js')
-        const sr = await saavnHandler({ queryStringParameters: { q: query.trim(), limit: '15' } })
+        const sr = await saavnHandler({ queryStringParameters: { q: query, limit: '20' } })
         const sb = JSON.parse(sr.body || '{}')
         const sResults = sb.results || []
-        if (sResults.length > 0) {
-          items = sResults.map((t, idx) => ({
-            id: `spotify_s_${t.id || idx}`,
-            title: t.title,
-            artist: t.artist || 'Spotify Artist',
-            album: t.album || 'Spotify Release',
-            artworkUrl: t.artworkUrl || '/apple-touch-icon.png',
-            durationSeconds: t.durationSeconds || 210,
-            releaseYear: t.releaseYear || new Date().getFullYear(),
-            genre: t.genre || 'Spotify Master',
-            source: 'spotify',
-            streamUrl: t.streamUrl,
-            previewUrl: t.streamUrl,
-            qualityBadge: 'Spotify 320k Audio',
-          }))
-        }
+        items = sResults.map((t, idx) => ({
+          id: `spotify_s_${t.id || idx}`,
+          title: t.title,
+          artist: t.artist || 'Spotify Artist',
+          album: t.album || 'Spotify Release',
+          artworkUrl: t.artworkUrl || '/apple-touch-icon.png',
+          durationSeconds: t.durationSeconds || 210,
+          releaseYear: t.releaseYear || new Date().getFullYear(),
+          genre: t.genre || 'Spotify Master',
+          source: 'spotify',
+          streamUrl: t.streamUrl,
+          previewUrl: t.streamUrl,
+          qualityBadge: 'Spotify 320k Audio',
+        }))
       } catch {}
     }
 
@@ -169,7 +139,7 @@ export async function handler(event) {
       headers: {
         'Content-Type': 'application/json',
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': 'public, max-age=1800',
       },
       body: JSON.stringify({ success: true, results: items }),
     }
