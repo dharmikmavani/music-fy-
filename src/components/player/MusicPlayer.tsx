@@ -112,8 +112,22 @@ export function MusicPlayer() {
   const waitTimerRef = useRef<any>(null)
   const userExplicitPauseRef = useRef<boolean>(false)
   const nativeAndroidPlayingRef = useRef<boolean>(false)
+  const suppressNextNativePlayPauseRef = useRef<boolean>(false)
   const nativeAlreadyPlayingSongIdRef = useRef<string | null>(null)
   const nativeStartedKeyRef = useRef<string>('')
+
+  const teardownWebAudio = useCallback(() => {
+    for (const el of [nativeAudioRef.current, dspAudioRef.current]) {
+      if (!el) continue
+      try { if (!el.paused) el.pause() } catch {}
+      if (el.hasAttribute('src') || el.src) {
+        try {
+          el.removeAttribute('src')
+          el.load()
+        } catch {}
+      }
+    }
+  }, [])
   const handleEndedRef = useRef<() => void>(() => {})
   const lastHiddenAtRef = useRef<number>(0)
   const lockAutoResumeCountRef = useRef<number>(0)
@@ -335,9 +349,10 @@ export function MusicPlayer() {
       syncNativeNotchTrack(meta)
 
       if (canUseAndroidExo) {
+        teardownWebAudio()
         const playKey = `${song.id}:${usePlayerStore.getState().playActionSeq}:${usePlayerStore.getState().seekToZeroSeq}:${url}`
         if (nativeAndroidPlayingRef.current && nativeStartedKeyRef.current === playKey) {
-          if (autoplay) {
+          if (autoplay && usePlayerStore.getState().isPlaying && !userExplicitPauseRef.current) {
             resumeAndroidNativeAudio()
           } else {
             await pauseAndroidNativeAudio()
@@ -362,11 +377,11 @@ export function MusicPlayer() {
         if (started) {
           nativeAndroidPlayingRef.current = true
           nativeStartedKeyRef.current = playKey
-          if (!autoplay) {
+          teardownWebAudio()
+          const shouldStillPlay = autoplay && usePlayerStore.getState().isPlaying && !userExplicitPauseRef.current
+          if (!shouldStillPlay) {
             await pauseAndroidNativeAudio()
           }
-          try { if (nativeAudioRef.current && !nativeAudioRef.current.paused) nativeAudioRef.current.pause() } catch {}
-          try { if (dspAudioRef.current && !dspAudioRef.current.paused) dspAudioRef.current.pause() } catch {}
           currentLoadedSrcRef.current = url
           clearBufferingSoon()
           return
@@ -403,7 +418,7 @@ export function MusicPlayer() {
         activeAudio.pause()
       }
     },
-    [beginSrcSwap, clearBufferingSoon, getActiveAudio, getAndroidEqualizerPayload, getSongMetaPayload, isMuted, syncEQEngineIfEnabled, volume]
+    [beginSrcSwap, clearBufferingSoon, getActiveAudio, getAndroidEqualizerPayload, getSongMetaPayload, isMuted, syncEQEngineIfEnabled, teardownWebAudio, volume]
   )
 
   // Auto-open shared song deep links (?share_title=...&share_artist=...)
@@ -534,8 +549,9 @@ export function MusicPlayer() {
     }
   }, [useNativeEngine, isYouTubeTrack, beginSrcSwap, syncEQEngineIfEnabled, isMuted, volume])
 
-  // Unlock mobile browser audio elements on very first interaction
+  // Unlock mobile browser audio elements on very first interaction (Web & iOS only — Android APK uses native ExoPlayer)
   useEffect(() => {
+    if (isNativeApp() && getNativePlatform() === 'android') return
     const unlock = () => {
       const prime = (el: HTMLAudioElement | null, initDsp: boolean) => {
         if (!el) return
@@ -584,6 +600,9 @@ export function MusicPlayer() {
     }
 
     const ensureBackgroundAlive = () => {
+      if ((isNativeApp() && getNativePlatform() === 'android') || nativeAndroidPlayingRef.current) {
+        return
+      }
       const { isPlaying: shouldPlay } = usePlayerStore.getState()
       eqEngine.setPlayingIntent(shouldPlay)
       if ('mediaSession' in navigator) {
@@ -637,8 +656,11 @@ export function MusicPlayer() {
     eqEngine.setPlayingIntent(isPlaying)
   }, [isPlaying])
 
-  // Sync position state with Mobile Lock Screen & Notification Scrubber (reads fresh store/element refs cleanly)
+  // Sync position state with Mobile Lock Screen & Notification Scrubber (Web/iOS only; Android uses NotchMediaService directly)
   const updatePositionState = useCallback(() => {
+    if ((isNativeApp() && getNativePlatform() === 'android') || nativeAndroidPlayingRef.current) {
+      return
+    }
     if (
       currentLoadedSrcRef.current === SILENT_AUDIO_1S ||
       currentLoadedSrcRef.current === SILENT_AUDIO_LOOP
@@ -663,9 +685,9 @@ export function MusicPlayer() {
     }
   }, [isYouTubeTrack, getActiveAudio])
 
-  // Set up Full HTML5 MediaSession API ONCE per song (never tear down/rebuild on every second tick!)
+  // Set up Full HTML5 MediaSession API ONCE per song (Web/iOS only; Android native owns Media3 MediaSessionService)
   useEffect(() => {
-    if (!('mediaSession' in navigator) || !currentSong) return
+    if ((isNativeApp() && getNativePlatform() === 'android') || !('mediaSession' in navigator) || !currentSong) return
 
     const effectiveArtwork =
       currentSong.signed_artwork_url ||
@@ -874,7 +896,12 @@ export function MusicPlayer() {
         case 'play':
           userExplicitPauseRef.current = false
           eqEngine.setPlayingIntent(true)
-          usePlayerStore.setState({ isPlaying: true })
+          if (!store.isPlaying) {
+            if (typeof ev.isPlaying === 'boolean') {
+              suppressNextNativePlayPauseRef.current = true
+            }
+            usePlayerStore.setState({ isPlaying: true })
+          }
           if (nativeAndroidPlayingRef.current) {
             if (typeof ev.isPlaying !== 'boolean') resumeAndroidNativeAudio()
           } else if (activeAudio?.src && activeAudio.paused) {
@@ -885,7 +912,12 @@ export function MusicPlayer() {
         case 'pause':
           userExplicitPauseRef.current = true
           eqEngine.setPlayingIntent(false)
-          usePlayerStore.setState({ isPlaying: false })
+          if (store.isPlaying) {
+            if (typeof ev.isPlaying === 'boolean') {
+              suppressNextNativePlayPauseRef.current = true
+            }
+            usePlayerStore.setState({ isPlaying: false })
+          }
           if (nativeAndroidPlayingRef.current) {
             if (typeof ev.isPlaying !== 'boolean') pauseAndroidNativeAudio()
           } else if (activeAudio && !activeAudio.paused) {
@@ -1261,10 +1293,11 @@ export function MusicPlayer() {
         nativeAndroidPlayingRef.current = false
         stopAndroidNativeAudio()
       }
+      const isAndroid = isNativeApp() && getNativePlatform() === 'android'
       const activeAudio = getActiveAudio()
       const shouldPlay = usePlayerStore.getState().isPlaying && !userExplicitPauseRef.current
-      if (shouldPlay && activeAudio) {
-        // Hold OS audio focus & lockscreen session synchronously while Supabase/cloud signed URL loads
+      if (!isAndroid && shouldPlay && activeAudio) {
+        // Hold OS audio focus & lockscreen session synchronously on Web/iOS while Supabase/cloud signed URL loads
         currentLoadedSrcRef.current = SILENT_AUDIO_1S
         activeAudio.loop = true
         activeAudio.volume = 0.005
@@ -1273,8 +1306,7 @@ export function MusicPlayer() {
         activeAudio.load()
         activeAudio.play().catch(() => {})
       } else {
-        try { if (nativeAudioRef.current && !nativeAudioRef.current.paused) nativeAudioRef.current.pause() } catch {}
-        try { if (dspAudioRef.current && !dspAudioRef.current.paused) dspAudioRef.current.pause() } catch {}
+        teardownWebAudio()
         currentLoadedSrcRef.current = ''
       }
     }
@@ -1470,9 +1502,10 @@ export function MusicPlayer() {
     }
 
     if (isYouTubeTrack) {
-      // Hold OS audio focus + lockscreen session synchronously via SILENT_AUDIO_1S while Effect #7 resolves JioSaavn/yt-audio MP4 directly into <audio>.
+      // Hold OS audio focus + lockscreen session synchronously via SILENT_AUDIO_1S (Web/iOS only; Android uses NotchMediaService).
       if (nativeAndroidPlayingRef.current) {
         nativeAndroidPlayingRef.current = false
+        nativeStartedKeyRef.current = ''
         stopAndroidNativeAudio()
       }
       pendingVideoIdRef.current = null
@@ -1482,12 +1515,15 @@ export function MusicPlayer() {
           else if (typeof ytPlayerRef.current.pauseVideo === 'function') ytPlayerRef.current.pauseVideo()
         } catch {}
       }
+      const isAndroid = isNativeApp() && getNativePlatform() === 'android'
       const audio = getActiveAudio()
       const inactive = getInactiveAudio()
       if (inactive && !inactive.paused) {
         try { inactive.pause() } catch {}
       }
-      if (audio && usePlayerStore.getState().isPlaying && !userExplicitPauseRef.current) {
+      if (isAndroid) {
+        teardownWebAudio()
+      } else if (audio && usePlayerStore.getState().isPlaying && !userExplicitPauseRef.current) {
         if (currentLoadedSrcRef.current !== SILENT_AUDIO_1S) {
           beginSrcSwap()
           syncEQEngineIfEnabled(audio)
@@ -1559,6 +1595,7 @@ export function MusicPlayer() {
 
   // 4. Play/pause sync across sources
   useEffect(() => {
+    const isAndroid = isNativeApp() && getNativePlatform() === 'android'
     const activeAudio = getActiveAudio()
     const inactiveAudio = getInactiveAudio()
     if (inactiveAudio && !inactiveAudio.paused) {
@@ -1571,7 +1608,7 @@ export function MusicPlayer() {
         if (!resolvingBridgeActive && ytPlayerRef.current && typeof ytPlayerRef.current.playVideo === 'function') {
           try { ytPlayerRef.current.playVideo() } catch {}
         }
-        if (activeAudio) {
+        if (!isAndroid && activeAudio) {
           if (
             currentLoadedSrcRef.current !== SILENT_AUDIO_LOOP &&
             currentLoadedSrcRef.current !== SILENT_AUDIO_1S
@@ -1591,7 +1628,9 @@ export function MusicPlayer() {
         clearBufferingSoon()
       }
     } else if (nativeAndroidPlayingRef.current) {
-      if (isPlaying) {
+      if (suppressNextNativePlayPauseRef.current) {
+        suppressNextNativePlayPauseRef.current = false
+      } else if (isPlaying) {
         resumeAndroidNativeAudio()
       } else {
         clearBufferingSoon()
@@ -1616,7 +1655,7 @@ export function MusicPlayer() {
       }
     }
 
-    if ('mediaSession' in navigator) {
+    if (!isAndroid && 'mediaSession' in navigator) {
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused'
     }
   }, [isPlaying, isYouTubeTrack, clearBufferingSoon, syncEQEngineIfEnabled, getActiveAudio, getInactiveAudio])
@@ -1626,6 +1665,7 @@ export function MusicPlayer() {
     if (e && typeof e.stopPropagation === 'function') {
       e.stopPropagation()
     }
+    const isAndroid = isNativeApp() && getNativePlatform() === 'android'
     const currentIsPlaying = usePlayerStore.getState().isPlaying
     const activeAudio = getActiveAudio()
 
@@ -1634,26 +1674,30 @@ export function MusicPlayer() {
       userExplicitPauseRef.current = true
       clearBufferingSoon()
       eqEngine.setPlayingIntent(false)
-      usePlayerStore.setState({ isPlaying: false })
       if (nativeAndroidPlayingRef.current) {
+        suppressNextNativePlayPauseRef.current = true
         pauseAndroidNativeAudio()
-      } else if (activeAudio && !activeAudio.paused) {
+      }
+      usePlayerStore.setState({ isPlaying: false })
+      if (!nativeAndroidPlayingRef.current && activeAudio && !activeAudio.paused) {
         try { activeAudio.pause() } catch {}
       }
       if (isYouTubeTrack && ytPlayerRef.current?.pauseVideo) {
         try { ytPlayerRef.current.pauseVideo() } catch {}
       }
-      if ('mediaSession' in navigator) {
+      if (!isAndroid && 'mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'paused'
       }
     } else {
       // ─── COMPLETE PLAY PROCESS ───
       userExplicitPauseRef.current = false
       eqEngine.setPlayingIntent(true)
-      usePlayerStore.setState({ isPlaying: true })
       if (nativeAndroidPlayingRef.current) {
+        suppressNextNativePlayPauseRef.current = true
         resumeAndroidNativeAudio()
-      } else if (isYouTubeTrack && ytPlayerRef.current?.playVideo) {
+      }
+      usePlayerStore.setState({ isPlaying: true })
+      if (!nativeAndroidPlayingRef.current && isYouTubeTrack && ytPlayerRef.current?.playVideo) {
         try { ytPlayerRef.current.playVideo() } catch {}
       }
       if (!nativeAndroidPlayingRef.current && activeAudio) {
@@ -1666,7 +1710,7 @@ export function MusicPlayer() {
           })
         }
       }
-      if ('mediaSession' in navigator) {
+      if (!isAndroid && 'mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'playing'
       }
     }
@@ -1778,8 +1822,9 @@ export function MusicPlayer() {
             return
           }
           // Emergency off-screen web fallback only if BOTH JioSaavn AND /api/yt-audio failed
+          const isAndroid = isNativeApp() && getNativePlatform() === 'android'
           const activeAudio = getActiveAudio()
-          if (activeAudio && currentLoadedSrcRef.current !== SILENT_AUDIO_1S) {
+          if (!isAndroid && activeAudio && currentLoadedSrcRef.current !== SILENT_AUDIO_1S) {
             beginSrcSwap()
             currentLoadedSrcRef.current = SILENT_AUDIO_1S
             activeAudio.src = SILENT_AUDIO_1S
@@ -1912,7 +1957,7 @@ export function MusicPlayer() {
     onError: handleAudioError,
     onPlay: (e) => {
       const el = e.currentTarget
-      if (el !== getActiveAudio()) return
+      if (nativeAndroidPlayingRef.current || el !== getActiveAudio()) return
       isSwappingSrcRef.current = false
       if (currentLoadedSrcRef.current === SILENT_AUDIO_LOOP || currentLoadedSrcRef.current === SILENT_AUDIO_1S) return
       if (!usePlayerStore.getState().isPlaying) {
@@ -1924,7 +1969,7 @@ export function MusicPlayer() {
     },
     onPause: (e) => {
       const el = e.currentTarget
-      if (el !== getActiveAudio()) return
+      if (nativeAndroidPlayingRef.current || el !== getActiveAudio()) return
       clearBufferingSoon()
       if (isSwappingSrcRef.current || el.ended) return
       if (currentLoadedSrcRef.current === SILENT_AUDIO_LOOP || currentLoadedSrcRef.current === SILENT_AUDIO_1S) return

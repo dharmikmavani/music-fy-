@@ -94,6 +94,7 @@ public class NotchMediaService extends MediaSessionService {
     private volatile boolean handlingPlayback = false;
     private volatile boolean foregroundPromoted = false;
     private volatile int loadGeneration = 0;
+    private volatile Boolean lastEmittedPlayWhenReady = null;
 
     private int nativeQueueIndex = 0;
     private String repeatMode = "off";
@@ -172,7 +173,10 @@ public class NotchMediaService extends MediaSessionService {
             public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
                 if (!handlingPlayback) return;
                 NotchOverlayManager.getInstance(getApplicationContext()).updatePlayingState(playWhenReady);
-                NotchPlayerPlugin.emitMediaAction(playWhenReady ? "play" : "pause", playWhenReady);
+                if (lastEmittedPlayWhenReady == null || lastEmittedPlayWhenReady != playWhenReady) {
+                    lastEmittedPlayWhenReady = playWhenReady;
+                    NotchPlayerPlugin.emitMediaAction(playWhenReady ? "play" : "pause", playWhenReady);
+                }
                 progressHandler.removeCallbacks(progressTick);
                 if (playWhenReady) {
                     acquireLocks();
@@ -529,6 +533,7 @@ public class NotchMediaService extends MediaSessionService {
         this.currentAlbum = album != null && !album.isEmpty() ? album : "Music-fy Cloud";
         this.currentArtUrl = artworkUrl != null ? artworkUrl : "";
         this.handlingPlayback = true;
+        this.lastEmittedPlayWhenReady = null;
         NotchPlayerPlugin.emitPlaybackProgress(this.currentSongId, 0.0, 0.0);
 
         ensureForegroundNotification();
@@ -745,6 +750,7 @@ public class NotchMediaService extends MediaSessionService {
     public void stopPlayback() {
         loadGeneration++;
         handlingPlayback = false;
+        lastEmittedPlayWhenReady = null;
         progressHandler.removeCallbacks(progressTick);
         releaseLocks();
         if (player != null) {
