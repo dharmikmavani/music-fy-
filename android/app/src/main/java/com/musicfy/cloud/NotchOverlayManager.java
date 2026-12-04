@@ -1,8 +1,10 @@
 package com.musicfy.cloud;
 
 import android.animation.ValueAnimator;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -13,6 +15,8 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,10 +35,16 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.core.content.ContextCompat;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
+import java.net.NetworkInterface;
 import java.net.URL;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -53,22 +63,36 @@ public class NotchOverlayManager {
         return instance;
     }
 
+    private static final String PREFS_NAME = "musicfy_notch_prefs";
+    private static final String KEY_OVERLAY_ENABLED = "overlay_enabled";
+    private static final String KEY_DOCK_MODE = "dock_mode"; // auto | right | left | wide
+
     private final Context appContext;
     private final WindowManager windowManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService imgExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService statusExecutor = Executors.newSingleThreadExecutor();
 
     private FrameLayout rootContainer;
     private LinearLayout collapsedView;
+    private LinearLayout sideBubbleView;
     private LinearLayout expandedView;
     private ImageView collapsedArt;
+    private ImageView sideArt;
     private ImageView expandedArt;
     private WaveformView collapsedWave;
+    private WaveformView sideWave;
     private WaveformView expandedWave;
     private TextView collapsedTitle;
     private TextView collapsedArtist;
     private TextView expandedTitle;
     private TextView expandedArtist;
+    private TextView expandedMeta;
+    private View progressTrack;
+    private View progressFill;
+    private TextView expandedCurrentTime;
+    private TextView expandedTotalTime;
+    private TextView dockModeBtn;
     private ControlIconView playPauseIcon;
     private View cutoutSpacer;
     private WindowManager.LayoutParams layoutParams;
@@ -77,11 +101,20 @@ public class NotchOverlayManager {
     private boolean isExpanded = false;
     private boolean isPlaying = false;
     private boolean overlayEnabled = true;
+    private boolean receiverRegistered = false;
     private long lastExpandedAtMs = 0L;
+
+    private String dockMode = "auto"; // auto | right | left | wide
+    private volatile boolean systemPillActive = false;
+    private volatile boolean wifiApBroadcastActive = false;
 
     private String currentTitle = "Music-fy";
     private String currentArtist = "Streaming";
+    private String currentAlbum = "Music-fy Cloud";
+    private String qualityLabel = "Lossless HD";
     private String currentArtUrl = "";
+    private double currentPositionSec = 0.0;
+    private double currentDurationSec = 0.0;
     private Bitmap cachedArtwork = null;
     private String cachedArtUrl = "";
 
@@ -93,12 +126,42 @@ public class NotchOverlayManager {
         }
     };
 
+    private final Runnable systemPollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!isAttached) return;
+            refreshSystemPillStateAsync();
+            mainHandler.postDelayed(this, 2500);
+        }
+    };
+
+    private final BroadcastReceiver systemStatusReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if ("android.net.wifi.WIFI_AP_STATE_CHANGED".equals(action)) {
+                int state = intent.getIntExtra("wifi_state", -1);
+                if (state == 12 || state == 13) {
+                    wifiApBroadcastActive = true;
+                } else if (state == 10 || state == 11) {
+                    wifiApBroadcastActive = false;
+                }
+            }
+            refreshSystemPillStateAsync();
+        }
+    };
+
     private NotchOverlayManager(Context context) {
         this.appContext = context;
         this.windowManager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         this.overlayEnabled = context
-            .getSharedPreferences("musicfy_notch_prefs", Context.MODE_PRIVATE)
-            .getBoolean("overlay_enabled", true);
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_OVERLAY_ENABLED, true);
+        String savedDock = context
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_DOCK_MODE, "auto");
+        this.dockMode = savedDock != null ? savedDock : "auto";
     }
 
     public void setKnownCutoutRect(Rect rect) {
@@ -123,22 +186,48 @@ public class NotchOverlayManager {
     public void setOverlayEnabled(boolean enabled) {
         this.overlayEnabled = enabled;
         appContext
-            .getSharedPreferences("musicfy_notch_prefs", Context.MODE_PRIVATE)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean("overlay_enabled", enabled)
+            .putBoolean(KEY_OVERLAY_ENABLED, enabled)
             .apply();
         mainHandler.post(() -> {
             if (!enabled) {
                 hide();
             } else if (!currentTitle.isEmpty() && isPlaying) {
-                showOrUpdate(currentTitle, currentArtist, currentArtUrl, isPlaying);
+                showOrUpdate(currentTitle, currentArtist, currentAlbum, currentArtUrl, isPlaying);
             }
         });
     }
 
+    public void setQualityLabel(String label) {
+        if (label == null || label.trim().isEmpty()) return;
+        this.qualityLabel = label.trim();
+        mainHandler.post(this::updateTextAndIcons);
+    }
+
+    public void updateProgress(double positionSec, double durationSec) {
+        this.currentPositionSec = Math.max(0.0, positionSec);
+        if (durationSec > 1.5) {
+            this.currentDurationSec = durationSec;
+        }
+        mainHandler.post(this::updateProgressUi);
+    }
+
     public void showOrUpdate(String title, String artist, String artUrl, boolean playing) {
+        showOrUpdate(title, artist, this.currentAlbum, artUrl, playing);
+    }
+
+    public void showOrUpdate(String title, String artist, String album, String artUrl, boolean playing) {
+        boolean trackChanged = title != null && !title.trim().equals(this.currentTitle);
         this.currentTitle = title != null && !title.trim().isEmpty() ? title.trim() : "Music-fy";
         this.currentArtist = artist != null && !artist.trim().isEmpty() ? artist.trim() : "Lossless Audio";
+        if (album != null && !album.trim().isEmpty()) {
+            this.currentAlbum = album.trim();
+        }
+        if (trackChanged) {
+            this.currentPositionSec = 0.0;
+            this.currentDurationSec = 0.0;
+        }
         this.isPlaying = playing;
 
         String cleanArt = artUrl != null ? artUrl.trim() : "";
@@ -152,16 +241,18 @@ public class NotchOverlayManager {
             }
             ensureViewsCreated();
             updateTextAndIcons();
+            updateProgressUi();
             if (artChanged) {
                 loadArtworkAsync(cleanArt);
             }
             if (!isAttached) {
                 attachToWindow();
             } else {
+                updateCollapsedVisibility();
                 repositionOverlay();
             }
-            if (collapsedWave != null) collapsedWave.setPlaying(playing);
-            if (expandedWave != null) expandedWave.setPlaying(playing);
+            refreshSystemPillStateAsync();
+            syncWaveStates(playing);
         });
     }
 
@@ -171,9 +262,14 @@ public class NotchOverlayManager {
             if (playPauseIcon != null) {
                 playPauseIcon.setMode(playing ? ControlIconView.Mode.PAUSE : ControlIconView.Mode.PLAY);
             }
-            if (collapsedWave != null) collapsedWave.setPlaying(playing);
-            if (expandedWave != null) expandedWave.setPlaying(playing);
+            syncWaveStates(playing);
         });
+    }
+
+    private void syncWaveStates(boolean playing) {
+        if (collapsedWave != null) collapsedWave.setPlaying(playing);
+        if (sideWave != null) sideWave.setPlaying(playing);
+        if (expandedWave != null) expandedWave.setPlaying(playing);
     }
 
     public void hide() {
@@ -182,8 +278,9 @@ public class NotchOverlayManager {
 
     private void hideInternal() {
         mainHandler.removeCallbacks(autoCollapseTask);
-        if (collapsedWave != null) collapsedWave.setPlaying(false);
-        if (expandedWave != null) expandedWave.setPlaying(false);
+        mainHandler.removeCallbacks(systemPollTask);
+        unregisterSystemReceiver();
+        syncWaveStates(false);
         if (isAttached && rootContainer != null) {
             try {
                 windowManager.removeViewImmediate(rootContainer);
@@ -191,6 +288,121 @@ public class NotchOverlayManager {
             isAttached = false;
         }
         isExpanded = false;
+    }
+
+    private void registerSystemReceiver() {
+        if (receiverRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction("android.net.wifi.WIFI_AP_STATE_CHANGED");
+            filter.addAction("android.net.conn.TETHER_STATE_CHANGED");
+            ContextCompat.registerReceiver(appContext, systemStatusReceiver, filter, ContextCompat.RECEIVER_EXPORTED);
+            receiverRegistered = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterSystemReceiver() {
+        if (!receiverRegistered) return;
+        try {
+            appContext.unregisterReceiver(systemStatusReceiver);
+        } catch (Throwable ignored) {}
+        receiverRegistered = false;
+    }
+
+    private void refreshSystemPillStateAsync() {
+        statusExecutor.execute(() -> {
+            boolean detected = wifiApBroadcastActive;
+
+            // 1. Safe reflection check for SoftAP / Hotspot state
+            if (!detected) {
+                try {
+                    WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
+                    if (wm != null) {
+                        Method m = wm.getClass().getMethod("getWifiApState");
+                        Object val = m.invoke(wm);
+                        if (val instanceof Integer) {
+                            int ap = (Integer) val;
+                            if (ap == 12 || ap == 13) detected = true;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            // 2. Active hotspot/tether interface check (ap0, swlan0, softap0, rndis0, bt-pan)
+            if (!detected) {
+                try {
+                    Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+                    if (ifaces != null) {
+                        for (NetworkInterface nif : Collections.list(ifaces)) {
+                            if (!nif.isUp() || nif.isLoopback()) continue;
+                            String name = nif.getName() != null ? nif.getName().toLowerCase(Locale.US) : "";
+                            if (name.startsWith("p2p")) continue;
+                            boolean isTether =
+                                name.startsWith("ap") ||
+                                name.startsWith("swlan") ||
+                                name.startsWith("softap") ||
+                                name.startsWith("rndis") ||
+                                name.startsWith("usb") ||
+                                name.startsWith("bt-pan");
+                            if (isTether && nif.getInetAddresses().hasMoreElements()) {
+                                detected = true;
+                                break;
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            // 3. Active phone/VoIP call check (system call pill in status bar)
+            if (!detected) {
+                try {
+                    AudioManager am = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) {
+                        int mode = am.getMode();
+                        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
+                            detected = true;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            final boolean nextState = detected;
+            if (nextState != systemPillActive) {
+                systemPillActive = nextState;
+                mainHandler.post(() -> {
+                    if (isAttached && !isExpanded) {
+                        updateCollapsedVisibility();
+                        repositionOverlay();
+                    }
+                });
+            }
+        });
+    }
+
+    private boolean shouldUseSideBubble() {
+        if ("wide".equals(dockMode)) return false;
+        if ("right".equals(dockMode) || "left".equals(dockMode)) return true;
+        return systemPillActive;
+    }
+
+    private void cycleDockMode() {
+        if ("auto".equals(dockMode)) dockMode = "right";
+        else if ("right".equals(dockMode)) dockMode = "left";
+        else if ("left".equals(dockMode)) dockMode = "wide";
+        else dockMode = "auto";
+
+        appContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DOCK_MODE, dockMode)
+            .apply();
+
+        updateTextAndIcons();
+        resetAutoCollapse();
+        if (isAttached && !isExpanded) {
+            updateCollapsedVisibility();
+            repositionOverlay();
+        }
     }
 
     private Rect resolveCutoutRect() {
@@ -224,86 +436,9 @@ public class NotchOverlayManager {
         return dm.widthPixels;
     }
 
-    private void ensureViewsCreated() {
-        if (rootContainer != null) return;
-
-        rootContainer = new FrameLayout(appContext);
-        rootContainer.setClipChildren(false);
-        rootContainer.setClipToPadding(false);
-        rootContainer.setOnTouchListener((v, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_OUTSIDE && isExpanded) {
-                if (System.currentTimeMillis() - lastExpandedAtMs > 380) {
-                    setExpanded(false);
-                }
-                return true;
-            }
-            return false;
-        });
-
-        // ─── Collapsed Hardware-Notch Hug Capsule (Wide Dynamic Island Proportions) ───
-        collapsedView = new LinearLayout(appContext);
-        collapsedView.setOrientation(LinearLayout.HORIZONTAL);
-        collapsedView.setGravity(Gravity.CENTER_VERTICAL);
-        collapsedView.setClickable(true);
-        collapsedView.setFocusable(false);
-        GradientDrawable collapsedBg = new GradientDrawable();
-        collapsedBg.setColor(0xFF000000);
-        collapsedBg.setCornerRadius(dp(999));
-        collapsedBg.setStroke(dp(1), 0x44FFFFFF);
-        collapsedView.setBackground(collapsedBg);
-        collapsedView.setPadding(dp(8), dp(4), dp(9), dp(4));
-
-        // Left symmetric wing: Artwork + Track Title
-        LinearLayout leftWing = new LinearLayout(appContext);
-        leftWing.setOrientation(LinearLayout.HORIZONTAL);
-        leftWing.setGravity(Gravity.CENTER_VERTICAL);
-        collapsedView.addView(leftWing, new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        collapsedArt = new ImageView(appContext);
-        collapsedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        GradientDrawable circleClip = new GradientDrawable();
-        circleClip.setShape(GradientDrawable.OVAL);
-        circleClip.setColor(0xFFFA2D48);
-        collapsedArt.setBackground(circleClip);
-        collapsedArt.setClipToOutline(true);
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(24), dp(24));
-        leftWing.addView(collapsedArt, artLp);
-
-        collapsedTitle = new TextView(appContext);
-        collapsedTitle.setTextColor(Color.WHITE);
-        collapsedTitle.setTextSize(10.5f);
-        collapsedTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        collapsedTitle.setSingleLine(true);
-        collapsedTitle.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams cTitleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cTitleLp.setMarginStart(dp(6));
-        leftWing.addView(collapsedTitle, cTitleLp);
-
-        cutoutSpacer = new View(appContext);
-        collapsedView.addView(cutoutSpacer, new LinearLayout.LayoutParams(dp(38), dp(24)));
-
-        // Right symmetric wing: Artist label + Animated Red Waveform
-        LinearLayout rightWing = new LinearLayout(appContext);
-        rightWing.setOrientation(LinearLayout.HORIZONTAL);
-        rightWing.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        collapsedView.addView(rightWing, new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        collapsedArtist = new TextView(appContext);
-        collapsedArtist.setTextColor(0xB8FFFFFF);
-        collapsedArtist.setTextSize(10f);
-        collapsedArtist.setSingleLine(true);
-        collapsedArtist.setEllipsize(TextUtils.TruncateAt.END);
-        collapsedArtist.setGravity(Gravity.END);
-        LinearLayout.LayoutParams cArtistLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cArtistLp.setMarginEnd(dp(6));
-        rightWing.addView(collapsedArtist, cArtistLp);
-
-        collapsedWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
-        LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(dp(26), dp(16));
-        rightWing.addView(collapsedWave, waveLp);
-
+    private void attachExpandTapListener(View targetView) {
         final float[] touchDown = new float[2];
-        collapsedView.setOnTouchListener((v, event) -> {
+        targetView.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     touchDown[0] = event.getRawX();
@@ -320,8 +455,113 @@ public class NotchOverlayManager {
                     return true;
             }
         });
+    }
 
-        // ─── Expanded Controls Pill (On Tap) ───
+    private void ensureViewsCreated() {
+        if (rootContainer != null) return;
+
+        rootContainer = new FrameLayout(appContext);
+        rootContainer.setClipChildren(false);
+        rootContainer.setClipToPadding(false);
+        rootContainer.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_OUTSIDE && isExpanded) {
+                if (System.currentTimeMillis() - lastExpandedAtMs > 380) {
+                    setExpanded(false);
+                }
+                return true;
+            }
+            return false;
+        });
+
+        // ─── 1. Wide Hardware-Notch Hug Capsule (Normal Mode) ───
+        collapsedView = new LinearLayout(appContext);
+        collapsedView.setOrientation(LinearLayout.HORIZONTAL);
+        collapsedView.setGravity(Gravity.CENTER_VERTICAL);
+        collapsedView.setClickable(true);
+        collapsedView.setFocusable(false);
+        GradientDrawable collapsedBg = new GradientDrawable();
+        collapsedBg.setColor(0xFF000000);
+        collapsedBg.setCornerRadius(dp(999));
+        collapsedBg.setStroke(dp(1), 0x44FFFFFF);
+        collapsedView.setBackground(collapsedBg);
+        collapsedView.setPadding(dp(8), dp(4), dp(9), dp(4));
+
+        LinearLayout leftWing = new LinearLayout(appContext);
+        leftWing.setOrientation(LinearLayout.HORIZONTAL);
+        leftWing.setGravity(Gravity.CENTER_VERTICAL);
+        collapsedView.addView(leftWing, new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        collapsedArt = new ImageView(appContext);
+        collapsedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable circleClip = new GradientDrawable();
+        circleClip.setShape(GradientDrawable.OVAL);
+        circleClip.setColor(0xFFFA2D48);
+        collapsedArt.setBackground(circleClip);
+        collapsedArt.setClipToOutline(true);
+        leftWing.addView(collapsedArt, new LinearLayout.LayoutParams(dp(24), dp(24)));
+
+        collapsedTitle = new TextView(appContext);
+        collapsedTitle.setTextColor(Color.WHITE);
+        collapsedTitle.setTextSize(10.5f);
+        collapsedTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        collapsedTitle.setSingleLine(true);
+        collapsedTitle.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams cTitleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cTitleLp.setMarginStart(dp(6));
+        leftWing.addView(collapsedTitle, cTitleLp);
+
+        cutoutSpacer = new View(appContext);
+        collapsedView.addView(cutoutSpacer, new LinearLayout.LayoutParams(dp(38), dp(24)));
+
+        LinearLayout rightWing = new LinearLayout(appContext);
+        rightWing.setOrientation(LinearLayout.HORIZONTAL);
+        rightWing.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        collapsedView.addView(rightWing, new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        collapsedArtist = new TextView(appContext);
+        collapsedArtist.setTextColor(0xB8FFFFFF);
+        collapsedArtist.setTextSize(10f);
+        collapsedArtist.setSingleLine(true);
+        collapsedArtist.setEllipsize(TextUtils.TruncateAt.END);
+        collapsedArtist.setGravity(Gravity.END);
+        LinearLayout.LayoutParams cArtistLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cArtistLp.setMarginEnd(dp(6));
+        rightWing.addView(collapsedArtist, cArtistLp);
+
+        collapsedWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
+        rightWing.addView(collapsedWave, new LinearLayout.LayoutParams(dp(26), dp(16)));
+        attachExpandTapListener(collapsedView);
+
+        // ─── 2. Compact Side Mini Icon (Sits right next to Hotspot / System Pill when center is covered) ───
+        sideBubbleView = new LinearLayout(appContext);
+        sideBubbleView.setOrientation(LinearLayout.HORIZONTAL);
+        sideBubbleView.setGravity(Gravity.CENTER_VERTICAL);
+        sideBubbleView.setClickable(true);
+        sideBubbleView.setFocusable(false);
+        GradientDrawable sideBg = new GradientDrawable();
+        sideBg.setColor(0xFF000000);
+        sideBg.setCornerRadius(dp(999));
+        sideBg.setStroke(dp(1), 0x88FA2D48);
+        sideBubbleView.setBackground(sideBg);
+        sideBubbleView.setPadding(dp(4), dp(3), dp(6), dp(3));
+        sideBubbleView.setVisibility(View.GONE);
+
+        sideArt = new ImageView(appContext);
+        sideArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable sideClip = new GradientDrawable();
+        sideClip.setShape(GradientDrawable.OVAL);
+        sideClip.setColor(0xFFFA2D48);
+        sideArt.setBackground(sideClip);
+        sideArt.setClipToOutline(true);
+        sideBubbleView.addView(sideArt, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        sideWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
+        LinearLayout.LayoutParams sideWaveLp = new LinearLayout.LayoutParams(dp(14), dp(12));
+        sideWaveLp.setMarginStart(dp(4));
+        sideBubbleView.addView(sideWave, sideWaveLp);
+        attachExpandTapListener(sideBubbleView);
+
+        // ─── 3. Full Details Expanded Card (On Tap of Notch OR Mini Side Icon) ───
         expandedView = new LinearLayout(appContext);
         expandedView.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable expandedBg = new GradientDrawable();
@@ -339,11 +579,11 @@ public class NotchOverlayManager {
         expandedArt = new ImageView(appContext);
         expandedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable artRect = new GradientDrawable();
-        artRect.setCornerRadius(dp(10));
+        artRect.setCornerRadius(dp(12));
         artRect.setColor(0xFFFA2D48);
         expandedArt.setBackground(artRect);
         expandedArt.setClipToOutline(true);
-        topRow.addView(expandedArt, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        topRow.addView(expandedArt, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         LinearLayout textCol = new LinearLayout(appContext);
         textCol.setOrientation(LinearLayout.VERTICAL);
@@ -353,44 +593,109 @@ public class NotchOverlayManager {
 
         expandedTitle = new TextView(appContext);
         expandedTitle.setTextColor(Color.WHITE);
-        expandedTitle.setTextSize(13.5f);
+        expandedTitle.setTextSize(14f);
         expandedTitle.setTypeface(Typeface.DEFAULT_BOLD);
         expandedTitle.setSingleLine(true);
         expandedTitle.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(expandedTitle);
 
         expandedArtist = new TextView(appContext);
-        expandedArtist.setTextColor(0xAAFFFFFF);
-        expandedArtist.setTextSize(11f);
+        expandedArtist.setTextColor(0xCCFFFFFF);
+        expandedArtist.setTextSize(11.5f);
         expandedArtist.setSingleLine(true);
         expandedArtist.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(expandedArtist);
 
+        expandedMeta = new TextView(appContext);
+        expandedMeta.setTextColor(0xFFFA2D48);
+        expandedMeta.setTextSize(10f);
+        expandedMeta.setTypeface(Typeface.DEFAULT_BOLD);
+        expandedMeta.setSingleLine(true);
+        expandedMeta.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(expandedMeta);
+
         topRow.addView(textCol, textLp);
 
         expandedWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
-        topRow.addView(expandedWave, new LinearLayout.LayoutParams(dp(24), dp(18)));
+        topRow.addView(expandedWave, new LinearLayout.LayoutParams(dp(26), dp(18)));
 
         topRow.setOnClickListener(v -> openApp());
         expandedView.addView(topRow);
 
-        // Controls row
+        // Live Track Progress Bar + Minutes/Seconds Row
+        FrameLayout trackFrame = new FrameLayout(appContext);
+        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4));
+        trackLp.topMargin = dp(10);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setColor(0x2BFFFFFF);
+        trackBg.setCornerRadius(dp(999));
+        trackFrame.setBackground(trackBg);
+        progressTrack = trackFrame;
+
+        progressFill = new View(appContext);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setColor(0xFFFA2D48);
+        fillBg.setCornerRadius(dp(999));
+        progressFill.setBackground(fillBg);
+        trackFrame.addView(progressFill, new FrameLayout.LayoutParams(0, dp(4)));
+        expandedView.addView(trackFrame, trackLp);
+
+        LinearLayout timeRow = new LinearLayout(appContext);
+        timeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        timeLp.topMargin = dp(4);
+
+        expandedCurrentTime = new TextView(appContext);
+        expandedCurrentTime.setTextColor(0x99FFFFFF);
+        expandedCurrentTime.setTextSize(10f);
+        expandedCurrentTime.setText("0:00");
+        timeRow.addView(expandedCurrentTime);
+
+        View timeSpacer = new View(appContext);
+        timeRow.addView(timeSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        expandedTotalTime = new TextView(appContext);
+        expandedTotalTime.setTextColor(0x99FFFFFF);
+        expandedTotalTime.setTextSize(10f);
+        expandedTotalTime.setText("0:00");
+        timeRow.addView(expandedTotalTime);
+        expandedView.addView(timeRow, timeLp);
+
+        // Controls row: [Dock Position Chip]   [Prev] [Play/Pause] [Next]   [Close]
         LinearLayout controlsRow = new LinearLayout(appContext);
         controlsRow.setOrientation(LinearLayout.HORIZONTAL);
-        controlsRow.setGravity(Gravity.CENTER);
+        controlsRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams ctrlRowLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        ctrlRowLp.topMargin = dp(10);
+        ctrlRowLp.topMargin = dp(8);
+
+        dockModeBtn = new TextView(appContext);
+        dockModeBtn.setTextColor(Color.WHITE);
+        dockModeBtn.setTextSize(9.5f);
+        dockModeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        dockModeBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+        GradientDrawable dockBg = new GradientDrawable();
+        dockBg.setColor(0x1EFFFFFF);
+        dockBg.setCornerRadius(dp(999));
+        dockBg.setStroke(dp(1), 0x33FFFFFF);
+        dockModeBtn.setBackground(dockBg);
+        dockModeBtn.setOnClickListener(v -> cycleDockMode());
+        controlsRow.addView(dockModeBtn);
+
+        controlsRow.addView(new View(appContext), new LinearLayout.LayoutParams(0, 1, 1f));
 
         ControlIconView prevBtn = new ControlIconView(appContext, ControlIconView.Mode.PREV, Color.WHITE, Color.TRANSPARENT);
         prevBtn.setOnClickListener(v -> {
             resetAutoCollapse();
             dispatchMediaAction("prev");
         });
-        LinearLayout.LayoutParams sideBtnLp = new LinearLayout.LayoutParams(dp(36), dp(34));
-        sideBtnLp.setMarginEnd(dp(14));
+        LinearLayout.LayoutParams sideBtnLp = new LinearLayout.LayoutParams(dp(34), dp(32));
+        sideBtnLp.setMarginEnd(dp(12));
         controlsRow.addView(prevBtn, sideBtnLp);
 
         playPauseIcon = new ControlIconView(appContext, ControlIconView.Mode.PAUSE, Color.BLACK, Color.WHITE);
@@ -398,23 +703,22 @@ public class NotchOverlayManager {
             resetAutoCollapse();
             dispatchMediaAction(isPlaying ? "pause" : "play");
         });
-        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        controlsRow.addView(playPauseIcon, playLp);
+        controlsRow.addView(playPauseIcon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         ControlIconView nextBtn = new ControlIconView(appContext, ControlIconView.Mode.NEXT, Color.WHITE, Color.TRANSPARENT);
         nextBtn.setOnClickListener(v -> {
             resetAutoCollapse();
             dispatchMediaAction("next");
         });
-        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(dp(36), dp(34));
-        nextLp.setMarginStart(dp(14));
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(dp(34), dp(32));
+        nextLp.setMarginStart(dp(12));
         controlsRow.addView(nextBtn, nextLp);
+
+        controlsRow.addView(new View(appContext), new LinearLayout.LayoutParams(0, 1, 1f));
 
         ControlIconView collapseBtn = new ControlIconView(appContext, ControlIconView.Mode.CLOSE, 0x99FFFFFF, 0x1AFFFFFF);
         collapseBtn.setOnClickListener(v -> setExpanded(false));
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        closeLp.setMarginStart(dp(18));
-        controlsRow.addView(collapseBtn, closeLp);
+        controlsRow.addView(collapseBtn, new LinearLayout.LayoutParams(dp(28), dp(28)));
 
         expandedView.addView(controlsRow, ctrlRowLp);
 
@@ -422,10 +726,27 @@ public class NotchOverlayManager {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
-        rootContainer.addView(expandedView, new FrameLayout.LayoutParams(
-            dp(316),
+        rootContainer.addView(sideBubbleView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
+        rootContainer.addView(expandedView, new FrameLayout.LayoutParams(
+            dp(336),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+    }
+
+    private void updateCollapsedVisibility() {
+        if (isExpanded) {
+            if (collapsedView != null) collapsedView.setVisibility(View.GONE);
+            if (sideBubbleView != null) sideBubbleView.setVisibility(View.GONE);
+            if (expandedView != null) expandedView.setVisibility(View.VISIBLE);
+            return;
+        }
+        boolean useSide = shouldUseSideBubble();
+        if (collapsedView != null) collapsedView.setVisibility(useSide ? View.GONE : View.VISIBLE);
+        if (sideBubbleView != null) sideBubbleView.setVisibility(useSide ? View.VISIBLE : View.GONE);
+        if (expandedView != null) expandedView.setVisibility(View.GONE);
     }
 
     private void setExpanded(boolean expand) {
@@ -434,10 +755,10 @@ public class NotchOverlayManager {
             this.lastExpandedAtMs = System.currentTimeMillis();
         }
         mainHandler.removeCallbacks(autoCollapseTask);
-        if (collapsedView != null) collapsedView.setVisibility(expand ? View.GONE : View.VISIBLE);
-        if (expandedView != null) expandedView.setVisibility(expand ? View.VISIBLE : View.GONE);
+        updateCollapsedVisibility();
         if (expand) {
-            mainHandler.postDelayed(autoCollapseTask, 6500);
+            updateProgressUi();
+            mainHandler.postDelayed(autoCollapseTask, 7500);
         }
         repositionOverlay();
     }
@@ -445,7 +766,7 @@ public class NotchOverlayManager {
     private void resetAutoCollapse() {
         mainHandler.removeCallbacks(autoCollapseTask);
         if (isExpanded) {
-            mainHandler.postDelayed(autoCollapseTask, 6500);
+            mainHandler.postDelayed(autoCollapseTask, 7500);
         }
     }
 
@@ -471,11 +792,15 @@ public class NotchOverlayManager {
         }
 
         layoutParams.gravity = Gravity.TOP | Gravity.START;
+        updateCollapsedVisibility();
         computeWindowCoordinates(layoutParams);
 
         try {
             windowManager.addView(rootContainer, layoutParams);
             isAttached = true;
+            registerSystemReceiver();
+            mainHandler.removeCallbacks(systemPollTask);
+            mainHandler.postDelayed(systemPollTask, 1200);
         } catch (Exception ignored) {}
     }
 
@@ -514,32 +839,48 @@ public class NotchOverlayManager {
             }
             expandedView.measure(
                 View.MeasureSpec.makeMeasureSpec(expandedW, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(dp(260), View.MeasureSpec.AT_MOST)
+                View.MeasureSpec.makeMeasureSpec(dp(320), View.MeasureSpec.AT_MOST)
             );
-            int expandedH = Math.max(expandedView.getMeasuredHeight(), dp(106));
+            int expandedH = Math.max(expandedView.getMeasuredHeight(), dp(138));
             lp.width = expandedW;
             lp.height = expandedH;
-            lp.x = Math.max(dp(12), (screenW - expandedW) / 2);
-            int topBase = cutout != null ? Math.max(cutout.bottom + dp(6), dp(40)) : dp(42);
+            lp.x = Math.max(dp(10), (screenW - expandedW) / 2);
+            int topBase = cutout != null ? Math.max(cutout.bottom + dp(8), dp(42)) : dp(44);
             lp.y = topBase;
+            mainHandler.post(this::updateProgressUi);
             return;
         }
 
-        collapsedView.measure(
+        boolean useSide = shouldUseSideBubble();
+        View activeCollapsed = useSide ? sideBubbleView : collapsedView;
+        activeCollapsed.measure(
             View.MeasureSpec.makeMeasureSpec(screenW, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(dp(80), View.MeasureSpec.AT_MOST)
         );
-        int pillW = collapsedView.getMeasuredWidth();
-        int pillH = collapsedView.getMeasuredHeight();
+        int pillW = activeCollapsed.getMeasuredWidth();
+        int pillH = activeCollapsed.getMeasuredHeight();
         lp.width = pillW;
         lp.height = pillH;
 
+        int centerX = cutout != null ? cutout.centerX() : (screenW / 2);
+        int centerY = cutout != null ? cutout.centerY() : dp(22);
+
+        if (useSide) {
+            boolean placeLeft = "left".equals(dockMode);
+            int offsetFromCenter = dp(70);
+            int rawX = placeLeft
+                ? (centerX - offsetFromCenter - pillW)
+                : (centerX + offsetFromCenter);
+            int clampedX = Math.max(dp(6), Math.min(rawX, screenW - pillW - dp(6)));
+            lp.x = clampedX;
+            lp.y = Math.max(dp(4), centerY - (pillH / 2));
+            return;
+        }
+
         if (cutout != null) {
-            int cutoutCenter = cutout.centerX();
-            int x = cutoutCenter - (pillW / 2);
-            // Keep safely inside horizontal screen bounds (for corner punch-holes)
+            int x = centerX - (pillW / 2);
             x = Math.max(dp(6), Math.min(x, screenW - pillW - dp(6)));
-            int y = Math.max(dp(4), cutout.centerY() - (pillH / 2));
+            int y = Math.max(dp(4), centerY - (pillH / 2));
             lp.x = x;
             lp.y = y;
         } else {
@@ -548,16 +889,60 @@ public class NotchOverlayManager {
         }
     }
 
+    private String formatClock(double sec) {
+        if (!Double.isFinite(sec) || sec <= 0) return "0:00";
+        int total = (int) Math.floor(sec);
+        int m = total / 60;
+        int s = total % 60;
+        return String.format(Locale.US, "%d:%02d", m, s);
+    }
+
+    private void updateProgressUi() {
+        if (expandedCurrentTime != null) {
+            expandedCurrentTime.setText(formatClock(currentPositionSec));
+        }
+        if (expandedTotalTime != null) {
+            expandedTotalTime.setText(formatClock(currentDurationSec));
+        }
+        if (progressFill != null && progressTrack != null) {
+            int trackW = progressTrack.getWidth();
+            if (trackW <= 0 && expandedView != null) {
+                trackW = Math.max(0, expandedView.getMeasuredWidth() - dp(28));
+            }
+            if (trackW > 0) {
+                double ratio = currentDurationSec > 1.0 ? Math.max(0.0, Math.min(1.0, currentPositionSec / currentDurationSec)) : 0.0;
+                int fillW = (int) Math.round(trackW * ratio);
+                ViewGroup.LayoutParams flp = progressFill.getLayoutParams();
+                if (flp != null && flp.width != fillW) {
+                    flp.width = fillW;
+                    progressFill.setLayoutParams(flp);
+                }
+            }
+        }
+    }
+
     private void updateTextAndIcons() {
         if (collapsedTitle != null) collapsedTitle.setText(currentTitle);
         if (collapsedArtist != null) collapsedArtist.setText(currentArtist);
         if (expandedTitle != null) expandedTitle.setText(currentTitle);
         if (expandedArtist != null) expandedArtist.setText(currentArtist);
+        if (expandedMeta != null) {
+            expandedMeta.setText(currentAlbum + " · " + qualityLabel);
+        }
+        if (dockModeBtn != null) {
+            String label;
+            if ("right".equals(dockMode)) label = "Side R";
+            else if ("left".equals(dockMode)) label = "Side L";
+            else if ("wide".equals(dockMode)) label = "Wide";
+            else label = systemPillActive ? "Auto: Side" : "Auto";
+            dockModeBtn.setText(label);
+        }
         if (playPauseIcon != null) {
             playPauseIcon.setMode(isPlaying ? ControlIconView.Mode.PAUSE : ControlIconView.Mode.PLAY);
         }
         if (cachedArtwork != null && cachedArtUrl.equals(currentArtUrl)) {
             if (collapsedArt != null) collapsedArt.setImageBitmap(cachedArtwork);
+            if (sideArt != null) sideArt.setImageBitmap(cachedArtwork);
             if (expandedArt != null) expandedArt.setImageBitmap(cachedArtwork);
         }
     }
@@ -567,6 +952,7 @@ public class NotchOverlayManager {
             cachedArtwork = null;
             cachedArtUrl = "";
             if (collapsedArt != null) collapsedArt.setImageDrawable(null);
+            if (sideArt != null) sideArt.setImageDrawable(null);
             if (expandedArt != null) expandedArt.setImageDrawable(null);
             return;
         }
@@ -587,6 +973,7 @@ public class NotchOverlayManager {
                             cachedArtUrl = url;
                             if (url.equals(currentArtUrl)) {
                                 if (collapsedArt != null) collapsedArt.setImageBitmap(scaled);
+                                if (sideArt != null) sideArt.setImageBitmap(scaled);
                                 if (expandedArt != null) expandedArt.setImageBitmap(scaled);
                             }
                         });
