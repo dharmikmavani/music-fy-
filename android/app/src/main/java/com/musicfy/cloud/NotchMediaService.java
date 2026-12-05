@@ -116,7 +116,6 @@ public class NotchMediaService extends MediaSessionService {
                 double pos = player.getCurrentPosition() / 1000.0;
                 double dur = player.getDuration() > 0 ? player.getDuration() / 1000.0 : 0.0;
                 NotchPlayerPlugin.emitPlaybackProgress(currentSongId, pos, dur);
-                NotchOverlayManager.getInstance(getApplicationContext()).updateProgress(pos, dur);
                 progressHandler.postDelayed(this, 900);
             }
         }
@@ -204,10 +203,8 @@ public class NotchMediaService extends MediaSessionService {
                     if (player != null && player.getAudioSessionId() > 0) {
                         audioEffects.attachToSession(player.getAudioSessionId());
                     }
-                    double pos = player.getCurrentPosition() / 1000.0;
                     double dur = player.getDuration() > 0 ? player.getDuration() / 1000.0 : 0.0;
-                    NotchPlayerPlugin.emitPlaybackProgress(currentSongId, pos, dur);
-                    NotchOverlayManager.getInstance(getApplicationContext()).updateProgress(pos, dur);
+                    NotchPlayerPlugin.emitPlaybackProgress(currentSongId, player.getCurrentPosition() / 1000.0, dur);
                     if (player.getPlayWhenReady()) {
                         progressHandler.removeCallbacks(progressTick);
                         progressHandler.postDelayed(progressTick, 450);
@@ -462,8 +459,6 @@ public class NotchMediaService extends MediaSessionService {
             ambiencePct,
             loudnessHd
         );
-        NotchOverlayManager.getInstance(getApplicationContext())
-            .setQualityLabel(NotchPlayerPlugin.resolveEffectLabel(enabled, soundEffect));
     }
 
     public void setVolume(float volume) {
@@ -567,7 +562,7 @@ public class NotchMediaService extends MediaSessionService {
         }
 
         NotchOverlayManager.getInstance(getApplicationContext())
-            .showOrUpdate(this.currentTitle, this.currentArtist, this.currentAlbum, this.currentArtUrl, true);
+            .showOrUpdate(this.currentTitle, this.currentArtist, this.currentArtUrl, true);
     }
 
     private void handleNativeTrackEnded() {
@@ -740,10 +735,8 @@ public class NotchMediaService extends MediaSessionService {
                 targetMs = Math.min(targetMs, durMs - 300L);
             }
             player.seekTo(targetMs);
-            double sec = targetMs / 1000.0;
             double durSec = durMs > 0 ? durMs / 1000.0 : 0.0;
-            NotchPlayerPlugin.emitPlaybackProgress(currentSongId, sec, durSec);
-            NotchOverlayManager.getInstance(getApplicationContext()).updateProgress(sec, durSec);
+            NotchPlayerPlugin.emitPlaybackProgress(currentSongId, targetMs / 1000.0, durSec);
         }
     }
 

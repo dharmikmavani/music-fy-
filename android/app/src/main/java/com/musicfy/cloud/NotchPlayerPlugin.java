@@ -75,16 +75,6 @@ public class NotchPlayerPlugin extends Plugin {
         }
     }
 
-    public static String resolveEffectLabel(boolean enabled, String mode) {
-        if (!enabled || "off".equals(mode)) return "Lossless HD";
-        if ("dolby_atmos".equals(mode)) return "Dolby Atmos 3D";
-        if ("bass_cinema".equals(mode)) return "Cinema Bass";
-        if ("concert_hall".equals(mode)) return "Concert Hall";
-        if ("vocal_crystal".equals(mode)) return "Vocal HD";
-        if ("clear_hd".equals(mode)) return "Clear HD";
-        return "Studio EQ HD";
-    }
-
     public static void applyPendingEqualizerTo(NotchMediaService svc) {
         if (svc == null) return;
         svc.syncEqualizer(
@@ -273,26 +263,17 @@ public class NotchPlayerPlugin extends Plugin {
     public void syncTrack(PluginCall call) {
         String title = call.getString("title", "Music-fy");
         String artist = call.getString("artist", "Streaming");
-        String album = call.getString("album", "Music-fy Cloud");
         String artworkUrl = call.getString("artworkUrl", "");
         boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
-        Double cur = call.getDouble("currentTime", 0.0);
-        Double dur = call.getDouble("duration", 0.0);
 
-        NotchOverlayManager mgr = NotchOverlayManager.getInstance(getContext());
-        mgr.showOrUpdate(title, artist, album, artworkUrl, isPlaying);
-        mgr.updateProgress(cur != null ? cur : 0.0, dur != null ? dur : 0.0);
+        NotchOverlayManager.getInstance(getContext()).showOrUpdate(title, artist, artworkUrl, isPlaying);
         call.resolve();
     }
 
     @PluginMethod
     public void updatePlaybackState(PluginCall call) {
         boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
-        Double cur = call.getDouble("currentTime", 0.0);
-        Double dur = call.getDouble("duration", 0.0);
-        NotchOverlayManager mgr = NotchOverlayManager.getInstance(getContext());
-        mgr.updatePlayingState(isPlaying);
-        mgr.updateProgress(cur != null ? cur : 0.0, dur != null ? dur : 0.0);
+        NotchOverlayManager.getInstance(getContext()).updatePlayingState(isPlaying);
         call.resolve();
     }
 
@@ -486,9 +467,6 @@ public class NotchPlayerPlugin extends Plugin {
         eqSpatialWidth = spatialWidth;
         eqAmbience = ambience;
         eqLoudnessHd = loudnessHd;
-
-        NotchOverlayManager.getInstance(getContext())
-            .setQualityLabel(resolveEffectLabel(enabled, eqSoundEffect));
 
         mainHandler.post(() -> {
             NotchMediaService svc = NotchMediaService.getInstance();
