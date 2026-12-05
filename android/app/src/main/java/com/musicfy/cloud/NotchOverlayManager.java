@@ -249,7 +249,7 @@ public class NotchOverlayManager {
         collapsedBg.setCornerRadius(dp(999));
         collapsedBg.setStroke(dp(1), 0x44FFFFFF);
         collapsedView.setBackground(collapsedBg);
-        collapsedView.setPadding(dp(5), dp(4), dp(6), dp(4));
+        collapsedView.setPadding(dp(8), dp(5), dp(9), dp(5));
 
         collapsedArt = new ImageView(appContext);
         collapsedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -258,14 +258,14 @@ public class NotchOverlayManager {
         circleClip.setColor(0xFFFA2D48);
         collapsedArt.setBackground(circleClip);
         collapsedArt.setClipToOutline(true);
-        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(24), dp(24));
+        LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(dp(28), dp(28));
         collapsedView.addView(collapsedArt, artLp);
 
         cutoutSpacer = new View(appContext);
-        collapsedView.addView(cutoutSpacer, new LinearLayout.LayoutParams(dp(40), dp(24)));
+        collapsedView.addView(cutoutSpacer, new LinearLayout.LayoutParams(dp(52), dp(28)));
 
         collapsedWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
-        LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(dp(24), dp(16));
+        LinearLayout.LayoutParams waveLp = new LinearLayout.LayoutParams(dp(30), dp(18));
         collapsedView.addView(collapsedWave, waveLp);
 
         final float[] touchDown = new float[2];
@@ -295,7 +295,7 @@ public class NotchOverlayManager {
         expandedBg.setCornerRadius(dp(26));
         expandedBg.setStroke(dp(1), 0x38FFFFFF);
         expandedView.setBackground(expandedBg);
-        expandedView.setPadding(dp(14), dp(12), dp(14), dp(12));
+        expandedView.setPadding(dp(16), dp(14), dp(16), dp(14));
         expandedView.setVisibility(View.GONE);
 
         LinearLayout topRow = new LinearLayout(appContext);
@@ -305,21 +305,21 @@ public class NotchOverlayManager {
         expandedArt = new ImageView(appContext);
         expandedArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         GradientDrawable artRect = new GradientDrawable();
-        artRect.setCornerRadius(dp(10));
+        artRect.setCornerRadius(dp(12));
         artRect.setColor(0xFFFA2D48);
         expandedArt.setBackground(artRect);
         expandedArt.setClipToOutline(true);
-        topRow.addView(expandedArt, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        topRow.addView(expandedArt, new LinearLayout.LayoutParams(dp(48), dp(48)));
 
         LinearLayout textCol = new LinearLayout(appContext);
         textCol.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        textLp.setMarginStart(dp(10));
-        textLp.setMarginEnd(dp(8));
+        textLp.setMarginStart(dp(12));
+        textLp.setMarginEnd(dp(10));
 
         expandedTitle = new TextView(appContext);
         expandedTitle.setTextColor(Color.WHITE);
-        expandedTitle.setTextSize(13.5f);
+        expandedTitle.setTextSize(14.5f);
         expandedTitle.setTypeface(Typeface.DEFAULT_BOLD);
         expandedTitle.setSingleLine(true);
         expandedTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -327,7 +327,7 @@ public class NotchOverlayManager {
 
         expandedArtist = new TextView(appContext);
         expandedArtist.setTextColor(0xAAFFFFFF);
-        expandedArtist.setTextSize(11f);
+        expandedArtist.setTextSize(12f);
         expandedArtist.setSingleLine(true);
         expandedArtist.setEllipsize(TextUtils.TruncateAt.END);
         textCol.addView(expandedArtist);
@@ -335,7 +335,7 @@ public class NotchOverlayManager {
         topRow.addView(textCol, textLp);
 
         expandedWave = new WaveformView(appContext, Color.parseColor("#FA2D48"));
-        topRow.addView(expandedWave, new LinearLayout.LayoutParams(dp(24), dp(18)));
+        topRow.addView(expandedWave, new LinearLayout.LayoutParams(dp(28), dp(20)));
 
         topRow.setOnClickListener(v -> openApp());
         expandedView.addView(topRow);
@@ -348,15 +348,15 @@ public class NotchOverlayManager {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        ctrlRowLp.topMargin = dp(10);
+        ctrlRowLp.topMargin = dp(12);
 
         ControlIconView prevBtn = new ControlIconView(appContext, ControlIconView.Mode.PREV, Color.WHITE, Color.TRANSPARENT);
         prevBtn.setOnClickListener(v -> {
             resetAutoCollapse();
             dispatchMediaAction("prev");
         });
-        LinearLayout.LayoutParams sideBtnLp = new LinearLayout.LayoutParams(dp(36), dp(34));
-        sideBtnLp.setMarginEnd(dp(14));
+        LinearLayout.LayoutParams sideBtnLp = new LinearLayout.LayoutParams(dp(40), dp(38));
+        sideBtnLp.setMarginEnd(dp(16));
         controlsRow.addView(prevBtn, sideBtnLp);
 
         playPauseIcon = new ControlIconView(appContext, ControlIconView.Mode.PAUSE, Color.BLACK, Color.WHITE);
@@ -364,7 +364,7 @@ public class NotchOverlayManager {
             resetAutoCollapse();
             dispatchMediaAction(isPlaying ? "pause" : "play");
         });
-        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         controlsRow.addView(playPauseIcon, playLp);
 
         ControlIconView nextBtn = new ControlIconView(appContext, ControlIconView.Mode.NEXT, Color.WHITE, Color.TRANSPARENT);
@@ -372,13 +372,13 @@ public class NotchOverlayManager {
             resetAutoCollapse();
             dispatchMediaAction("next");
         });
-        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(dp(36), dp(34));
-        nextLp.setMarginStart(dp(14));
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(dp(40), dp(38));
+        nextLp.setMarginStart(dp(16));
         controlsRow.addView(nextBtn, nextLp);
 
         ControlIconView collapseBtn = new ControlIconView(appContext, ControlIconView.Mode.CLOSE, 0x99FFFFFF, 0x1AFFFFFF);
         collapseBtn.setOnClickListener(v -> setExpanded(false));
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(30), dp(30));
         closeLp.setMarginStart(dp(18));
         controlsRow.addView(collapseBtn, closeLp);
 
@@ -389,7 +389,7 @@ public class NotchOverlayManager {
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
         rootContainer.addView(expandedView, new FrameLayout.LayoutParams(
-            dp(316),
+            dp(336),
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
     }
@@ -459,34 +459,34 @@ public class NotchOverlayManager {
 
         if (cutoutSpacer != null) {
             ViewGroup.LayoutParams spLp = cutoutSpacer.getLayoutParams();
-            int gapWidth = cutout != null ? Math.max(cutout.width() + dp(10), dp(34)) : dp(10);
-            int pillHeight = cutout != null ? Math.max(cutout.height() + dp(6), dp(32)) : dp(32);
+            int gapWidth = cutout != null ? Math.max(cutout.width() + dp(24), dp(52)) : dp(28);
+            int pillHeight = cutout != null ? Math.max(cutout.height() + dp(10), dp(38)) : dp(38);
             if (spLp != null) {
                 spLp.width = gapWidth;
-                spLp.height = dp(22);
+                spLp.height = dp(28);
                 cutoutSpacer.setLayoutParams(spLp);
             }
             if (collapsedArt != null && collapsedArt.getLayoutParams() != null) {
-                int artSize = Math.min(Math.max(pillHeight - dp(8), dp(22)), dp(28));
+                int artSize = Math.min(Math.max(pillHeight - dp(8), dp(26)), dp(32));
                 collapsedArt.getLayoutParams().width = artSize;
                 collapsedArt.getLayoutParams().height = artSize;
             }
         }
 
         if (isExpanded) {
-            int expandedW = Math.min(dp(320), screenW - dp(24));
+            int expandedW = Math.min(dp(336), screenW - dp(20));
             if (expandedView != null && expandedView.getLayoutParams() != null) {
                 expandedView.getLayoutParams().width = expandedW;
             }
             expandedView.measure(
                 View.MeasureSpec.makeMeasureSpec(expandedW, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(dp(260), View.MeasureSpec.AT_MOST)
+                View.MeasureSpec.makeMeasureSpec(dp(280), View.MeasureSpec.AT_MOST)
             );
-            int expandedH = Math.max(expandedView.getMeasuredHeight(), dp(106));
+            int expandedH = Math.max(expandedView.getMeasuredHeight(), dp(120));
             lp.width = expandedW;
             lp.height = expandedH;
-            lp.x = Math.max(dp(12), (screenW - expandedW) / 2);
-            int topBase = cutout != null ? Math.max(cutout.bottom + dp(6), dp(40)) : dp(42);
+            lp.x = Math.max(dp(10), (screenW - expandedW) / 2);
+            int topBase = cutout != null ? Math.max(cutout.bottom + dp(6), dp(42)) : dp(44);
             lp.y = topBase;
             return;
         }
