@@ -16,7 +16,10 @@ export interface PlaylistData {
 }
 
 interface PlaylistStore {
+  activeUserId: string | null
   playlists: PlaylistData[]
+  playlistsByUser: Record<string, PlaylistData[]>
+  setActiveUser: (userId: string | null) => void
   createPlaylist: (name: string, description?: string, initialSongIds?: string[], isSmart?: boolean, smartType?: PlaylistData['smart_type']) => PlaylistData
   deletePlaylist: (id: string) => Promise<void>
   addSongToPlaylist: (playlistId: string, songId: string) => Promise<boolean>
@@ -24,7 +27,7 @@ interface PlaylistStore {
   getPlaylistWithSongs: (playlistId: string, allSongs: Song[]) => { playlist: PlaylistData | null; songs: Song[] }
 }
 
-const DEFAULT_PLAYLISTS: PlaylistData[] = [
+const createDefaultPlaylists = (): PlaylistData[] => [
   {
     id: 'smart-god-bhakti',
     name: 'Bhakti Sangrah (God Songs)',
@@ -45,10 +48,91 @@ const DEFAULT_PLAYLISTS: PlaylistData[] = [
   }
 ]
 
+const saveUserPlaylists = (
+  state: PlaylistStore,
+  nextPlaylists: PlaylistData[]
+): Partial<PlaylistStore> => {
+  if (!state.activeUserId) {
+    return { playlists: nextPlaylists }
+  }
+  return {
+    playlists: nextPlaylists,
+    playlistsByUser: {
+      ...state.playlistsByUser,
+      [state.activeUserId]: nextPlaylists,
+    },
+  }
+}
+
 export const usePlaylistStore = create<PlaylistStore>()(
   persist(
     (set, get) => ({
-      playlists: DEFAULT_PLAYLISTS,
+      activeUserId: null,
+      playlists: createDefaultPlaylists(),
+      playlistsByUser: {},
+
+      setActiveUser: (userId) => {
+        if (!userId) {
+          set({ activeUserId: null, playlists: createDefaultPlaylists() })
+          return
+        }
+
+        const existing = get().playlistsByUser[userId]
+        const initialPlaylists = existing ? existing : createDefaultPlaylists()
+        set((state) => ({
+          activeUserId: userId,
+          playlists: initialPlaylists,
+          playlistsByUser: existing
+            ? state.playlistsByUser
+            : { ...state.playlistsByUser, [userId]: initialPlaylists },
+        }))
+
+        // Sync user's own cloud playlists from Supabase so switching devices preserves only their playlists
+        ;(async () => {
+          try {
+            const { data, error } = await supabase
+              .from('playlists')
+              .select('id, name, description, artwork_url, created_at, playlist_songs(song_id, position)')
+              .eq('owner_id', userId)
+              .order('created_at', { ascending: false })
+            if (error || !data || get().activeUserId !== userId) return
+
+            const current = get().playlistsByUser[userId] || createDefaultPlaylists()
+            const smartOnly = current.filter((p) => p.is_smart)
+            const cloudIds = new Set(data.map((d: any) => d.id))
+            const localUnsyncedCustom = current.filter((p) => !p.is_smart && !cloudIds.has(p.id))
+
+            const cloudPlaylists: PlaylistData[] = data.map((row: any) => {
+              const sortedSongs = Array.isArray(row.playlist_songs)
+                ? [...row.playlist_songs]
+                    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+                    .map((ps) => ps.song_id)
+                    .filter(Boolean)
+                : []
+              return {
+                id: row.id,
+                name: row.name,
+                description: row.description,
+                artwork_url: row.artwork_url,
+                song_ids: sortedSongs,
+                created_at: row.created_at,
+                is_smart: false,
+              }
+            })
+
+            const merged = [...cloudPlaylists, ...localUnsyncedCustom, ...smartOnly]
+            set((state) => ({
+              playlists: get().activeUserId === userId ? merged : state.playlists,
+              playlistsByUser: {
+                ...state.playlistsByUser,
+                [userId]: merged,
+              },
+            }))
+          } catch {
+            // ignore offline sync errors
+          }
+        })()
+      },
 
       createPlaylist: (name, description, initialSongIds = [], isSmart = false, smartType) => {
         const id = crypto.randomUUID()
@@ -62,9 +146,7 @@ export const usePlaylistStore = create<PlaylistStore>()(
           smart_type: smartType
         }
 
-        set((state) => ({
-          playlists: [newPlaylist, ...state.playlists]
-        }))
+        set((state) => saveUserPlaylists(state, [newPlaylist, ...state.playlists]))
 
         // Background sync to Supabase if authenticated
         ;(async () => {
@@ -94,9 +176,7 @@ export const usePlaylistStore = create<PlaylistStore>()(
       },
 
       deletePlaylist: async (id) => {
-        set((state) => ({
-          playlists: state.playlists.filter((p) => p.id !== id)
-        }))
+        set((state) => saveUserPlaylists(state, state.playlists.filter((p) => p.id !== id)))
 
         try {
           await supabase.from('playlists').delete().eq('id', id)
@@ -116,11 +196,14 @@ export const usePlaylistStore = create<PlaylistStore>()(
 
         const updatedSongIds = [...pl.song_ids, songId]
 
-        set((state) => ({
-          playlists: state.playlists.map((p) =>
-            p.id === playlistId ? { ...p, song_ids: updatedSongIds } : p
+        set((state) =>
+          saveUserPlaylists(
+            state,
+            state.playlists.map((p) =>
+              p.id === playlistId ? { ...p, song_ids: updatedSongIds } : p
+            )
           )
-        }))
+        )
 
         // Sync to Supabase
         try {
@@ -137,11 +220,14 @@ export const usePlaylistStore = create<PlaylistStore>()(
       },
 
       removeSongFromPlaylist: async (playlistId, songId) => {
-        set((state) => ({
-          playlists: state.playlists.map((p) =>
-            p.id === playlistId ? { ...p, song_ids: p.song_ids.filter((id) => id !== songId) } : p
+        set((state) =>
+          saveUserPlaylists(
+            state,
+            state.playlists.map((p) =>
+              p.id === playlistId ? { ...p, song_ids: p.song_ids.filter((id) => id !== songId) } : p
+            )
           )
-        }))
+        )
 
         try {
           await supabase
@@ -181,7 +267,12 @@ export const usePlaylistStore = create<PlaylistStore>()(
     }),
     {
       name: 'music-fy-playlists-storage',
-      version: 1
+      version: 2,
+      migrate: () => ({
+        activeUserId: null,
+        playlists: createDefaultPlaylists(),
+        playlistsByUser: {},
+      }),
     }
   )
 )

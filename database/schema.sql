@@ -210,31 +210,31 @@ CREATE POLICY "profiles_update_own" ON profiles
 CREATE POLICY "profiles_insert_admin" ON profiles
   FOR INSERT TO authenticated WITH CHECK (is_admin() OR auth.uid() = id);
 
--- Songs policies
-CREATE POLICY "songs_select_authenticated" ON songs
-  FOR SELECT TO authenticated USING (is_published = true OR is_admin());
+-- Songs policies (Per-user private cloud library isolation)
+CREATE POLICY "songs_select_own" ON songs
+  FOR SELECT TO authenticated USING (uploaded_by = auth.uid());
 
-CREATE POLICY "songs_insert_admin" ON songs
-  FOR INSERT TO authenticated WITH CHECK (is_admin());
+CREATE POLICY "songs_insert_own" ON songs
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() IS NOT NULL AND uploaded_by = auth.uid());
 
-CREATE POLICY "songs_update_admin" ON songs
-  FOR UPDATE TO authenticated USING (is_admin());
+CREATE POLICY "songs_update_own" ON songs
+  FOR UPDATE TO authenticated USING (uploaded_by = auth.uid()) WITH CHECK (uploaded_by = auth.uid());
 
-CREATE POLICY "songs_delete_admin" ON songs
-  FOR DELETE TO authenticated USING (is_admin());
+CREATE POLICY "songs_delete_own" ON songs
+  FOR DELETE TO authenticated USING (uploaded_by = auth.uid());
 
--- Albums policies
-CREATE POLICY "albums_select_authenticated" ON albums
-  FOR SELECT TO authenticated USING (true);
+-- Albums policies (Per-user private album isolation)
+CREATE POLICY "albums_select_own" ON albums
+  FOR SELECT TO authenticated USING (created_by = auth.uid());
 
-CREATE POLICY "albums_insert_admin" ON albums
-  FOR INSERT TO authenticated WITH CHECK (is_admin());
+CREATE POLICY "albums_insert_own" ON albums
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() IS NOT NULL AND created_by = auth.uid());
 
-CREATE POLICY "albums_update_admin" ON albums
-  FOR UPDATE TO authenticated USING (is_admin());
+CREATE POLICY "albums_update_own" ON albums
+  FOR UPDATE TO authenticated USING (created_by = auth.uid()) WITH CHECK (created_by = auth.uid());
 
-CREATE POLICY "albums_delete_admin" ON albums
-  FOR DELETE TO authenticated USING (is_admin());
+CREATE POLICY "albums_delete_own" ON albums
+  FOR DELETE TO authenticated USING (created_by = auth.uid());
 
 -- Playlists policies
 CREATE POLICY "playlists_select_own_or_public" ON playlists

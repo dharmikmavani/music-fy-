@@ -24,7 +24,7 @@ interface SongRowProps {
 export function SongRow({ song, index, queue, showAlbum = true, showArtwork = true, compact = false }: SongRowProps) {
   const { currentSong, isPlaying, playSong, togglePlay } = usePlayerStore()
   const { favourites } = useLibraryStore()
-  const { isAdmin } = useAuthStore()
+  const { user, isAdmin } = useAuthStore()
   const { mutate: toggleFav } = useToggleFavourite()
   const { mutate: deleteSong } = useDeleteSong()
   const [showMenu, setShowMenu] = useState(false)
@@ -154,7 +154,7 @@ export function SongRow({ song, index, queue, showAlbum = true, showArtwork = tr
                   >
                     <Edit3 size={14} className="text-[#fa2d48]" /> Edit Song Details
                   </button>
-                  {isAdmin && (
+                  {(isAdmin || (user?.id && song.uploaded_by === user.id)) && (
                     <button
                       onClick={() => { if (confirm(`Delete "${song.title}"?`)) deleteSong(song); setShowMenu(false) }}
                       className="flex items-center gap-2.5 w-full px-3.5 py-2 text-xs text-red-400 hover:bg-red-500/10 transition-colors"

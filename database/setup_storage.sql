@@ -83,32 +83,56 @@ DROP POLICY IF EXISTS "artwork_delete_authenticated" ON storage.objects;
 CREATE POLICY "artwork_delete_all" ON storage.objects
   FOR DELETE TO authenticated, anon USING (bucket_id = 'album-artwork');
 
--- 5. Database Policies on "public.songs" table
+-- 5. Per-user Database Policies on "public.songs" and "public.albums"
 DROP POLICY IF EXISTS "songs_insert_all" ON public.songs;
 DROP POLICY IF EXISTS "songs_insert_authenticated" ON public.songs;
-CREATE POLICY "songs_insert_all" ON public.songs
-  FOR INSERT TO authenticated, anon WITH CHECK (true);
+DROP POLICY IF EXISTS "songs_insert_admin" ON public.songs;
+DROP POLICY IF EXISTS "songs_insert_own" ON public.songs;
+CREATE POLICY "songs_insert_own" ON public.songs
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() IS NOT NULL AND uploaded_by = auth.uid());
 
 DROP POLICY IF EXISTS "songs_select_all" ON public.songs;
 DROP POLICY IF EXISTS "songs_select_authenticated" ON public.songs;
-CREATE POLICY "songs_select_all" ON public.songs
-  FOR SELECT TO authenticated, anon USING (true);
+DROP POLICY IF EXISTS "songs_select_own" ON public.songs;
+CREATE POLICY "songs_select_own" ON public.songs
+  FOR SELECT TO authenticated USING (uploaded_by = auth.uid());
 
 DROP POLICY IF EXISTS "songs_update_all" ON public.songs;
 DROP POLICY IF EXISTS "songs_update_authenticated" ON public.songs;
-CREATE POLICY "songs_update_all" ON public.songs
-  FOR UPDATE TO authenticated, anon USING (true);
+DROP POLICY IF EXISTS "songs_update_admin" ON public.songs;
+DROP POLICY IF EXISTS "songs_update_own" ON public.songs;
+CREATE POLICY "songs_update_own" ON public.songs
+  FOR UPDATE TO authenticated USING (uploaded_by = auth.uid()) WITH CHECK (uploaded_by = auth.uid());
 
 DROP POLICY IF EXISTS "songs_delete_all" ON public.songs;
 DROP POLICY IF EXISTS "songs_delete_authenticated" ON public.songs;
-CREATE POLICY "songs_delete_all" ON public.songs
-  FOR DELETE TO authenticated, anon USING (true);
+DROP POLICY IF EXISTS "songs_delete_admin" ON public.songs;
+DROP POLICY IF EXISTS "songs_delete_own" ON public.songs;
+CREATE POLICY "songs_delete_own" ON public.songs
+  FOR DELETE TO authenticated USING (uploaded_by = auth.uid());
 
--- 6. Ensure profiles can be inserted/updated without foreign key blocks
+DROP POLICY IF EXISTS "albums_select_authenticated" ON public.albums;
+DROP POLICY IF EXISTS "albums_select_own" ON public.albums;
+CREATE POLICY "albums_select_own" ON public.albums
+  FOR SELECT TO authenticated USING (created_by = auth.uid());
+
+DROP POLICY IF EXISTS "albums_insert_admin" ON public.albums;
+DROP POLICY IF EXISTS "albums_insert_own" ON public.albums;
+CREATE POLICY "albums_insert_own" ON public.albums
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() IS NOT NULL AND created_by = auth.uid());
+
+DROP POLICY IF EXISTS "albums_update_admin" ON public.albums;
+DROP POLICY IF EXISTS "albums_update_own" ON public.albums;
+CREATE POLICY "albums_update_own" ON public.albums
+  FOR UPDATE TO authenticated USING (created_by = auth.uid()) WITH CHECK (created_by = auth.uid());
+
+DROP POLICY IF EXISTS "albums_delete_admin" ON public.albums;
+DROP POLICY IF EXISTS "albums_delete_own" ON public.albums;
+CREATE POLICY "albums_delete_own" ON public.albums
+  FOR DELETE TO authenticated USING (created_by = auth.uid());
+
+-- 6. Self-scoped profile access
 DROP POLICY IF EXISTS "profiles_all" ON public.profiles;
 DROP POLICY IF EXISTS "profiles_manage_self" ON public.profiles;
-CREATE POLICY "profiles_all" ON public.profiles
-  FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
-
--- 7. Grant admin role to all profiles
-UPDATE public.profiles SET role = 'admin';
+CREATE POLICY "profiles_manage_self" ON public.profiles
+  FOR ALL TO authenticated USING (id = auth.uid()) WITH CHECK (id = auth.uid());

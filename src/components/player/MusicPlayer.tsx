@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Shuffle, Repeat, Repeat1, ChevronUp, List, Loader2, SlidersHorizontal, Share2 } from 'lucide-react'
 import { toast } from 'react-hot-toast'
 import { usePlayerStore } from '@/stores/playerStore'
+import { useAuthStore } from '@/stores/authStore'
 import { useEqualizerStore } from '@/stores/equalizerStore'
 import { eqEngine } from '@/lib/equalizerEngine'
 import { useSongSignedUrl, useRecordPlay, fetchSignedUrl } from '@/hooks/useSongs'
@@ -1479,7 +1480,10 @@ export function MusicPlayer() {
               codec: full.codec,
               mime_type: 'audio/mp4',
             })
+            const activeUid = useAuthStore.getState().user?.id
             if (
+              activeUid &&
+              currentSong.uploaded_by === activeUid &&
               targetSongId &&
               !targetSongId.startsWith('yt_') &&
               !targetSongId.startsWith('saavn_') &&
@@ -1494,6 +1498,7 @@ export function MusicPlayer() {
                   codec: full.codec,
                 })
                 .eq('id', targetSongId)
+                .eq('uploaded_by', activeUid)
                 .then(() => {})
             }
           }
@@ -1792,8 +1797,11 @@ export function MusicPlayer() {
             duration_seconds: full.durationSeconds || targetDuration,
             mime_type: resolvedMime,
           })
-          // Also persist upgrade in Supabase DB if it's a saved song
+          // Also persist upgrade in Supabase DB if it's a saved song owned by active user
+          const activeUid = useAuthStore.getState().user?.id
           if (
+            activeUid &&
+            currentSong.uploaded_by === activeUid &&
             targetSongId &&
             !targetSongId.startsWith('yt_') &&
             !targetSongId.startsWith('saavn_') &&
@@ -1808,6 +1816,7 @@ export function MusicPlayer() {
                 duration_seconds: full.durationSeconds || targetDuration,
               })
               .eq('id', targetSongId)
+              .eq('uploaded_by', activeUid)
               .then(() => {})
           }
         } else if (full.streamUrl && full.streamUrl.startsWith('youtube:')) {

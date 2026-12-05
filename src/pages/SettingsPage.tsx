@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { User, Mail, Lock, Save, Keyboard, Shield, Sun, Moon, Palette, SlidersHorizontal, Sparkles, Smartphone, Server } from 'lucide-react'
+import { User, Mail, Lock, Save, Keyboard, Shield, Sun, Moon, Palette, SlidersHorizontal, Sparkles, Smartphone, Server, LogOut } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { useEqualizerStore, SOUND_EFFECT_PROFILES } from '@/stores/equalizerStore'
@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/Input'
 import { toast } from 'react-hot-toast'
 
 export function SettingsPage() {
-  const { user, updateProfile } = useAuthStore()
+  const { user, updateProfile, signOut } = useAuthStore()
   const { theme, setTheme } = useThemeStore()
   const { isEnabled: isEqEnabled, soundEffect, applySoundEffect, setEQModalOpen } = useEqualizerStore()
   const [username, setUsername] = useState(user?.username || '')
@@ -322,6 +322,22 @@ export function SettingsPage() {
         <div className="flex justify-between items-center text-xs py-1">
           <span className="text-brand-muted">Member Since</span>
           <span className="text-brand-text font-medium">{user?.created_at ? new Date(user.created_at).toLocaleDateString() : '—'}</span>
+        </div>
+        <div className="pt-2 border-t border-brand-border flex items-center justify-between gap-3">
+          <p className="text-[11px] text-brand-muted truncate">
+            Signed in as <span className="text-brand-text font-semibold">{user?.email}</span>
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={async () => {
+              await signOut()
+              toast.success('Signed out. Log in with another email anytime.')
+            }}
+            className="text-red-400 border-red-500/30 hover:bg-red-500/10 flex-shrink-0"
+          >
+            <LogOut size={14} /> Sign Out
+          </Button>
         </div>
       </section>
 

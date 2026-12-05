@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { supabase } from '@/lib/supabase'
+import { syncUserIsolationScope } from '@/lib/sessionReset'
 import type { Profile } from '@/types'
 
 interface AuthState {
@@ -31,13 +32,21 @@ export const useAuthStore = create<AuthState>()(
       setLoading: (isLoading) => set({ isLoading }),
 
       signIn: async (email, password) => {
+        const prevUserId = get().user?.id ?? null
         const { data, error } = await supabase.auth.signInWithPassword({ email, password })
         if (error) throw error
+        const nextUserId = data.user?.id ?? null
+        if (prevUserId && nextUserId && prevUserId !== nextUserId) {
+          syncUserIsolationScope(nextUserId, { forceReset: true })
+        } else {
+          syncUserIsolationScope(nextUserId)
+        }
         set({ session: data.session })
         await get().loadProfile()
       },
 
       signUp: async (email, password, username) => {
+        const prevUserId = get().user?.id ?? null
         const { data, error } = await supabase.auth.signUp({
           email,
           password,
@@ -50,12 +59,15 @@ export const useAuthStore = create<AuthState>()(
         })
         if (error) throw error
         if (data.session) {
+          const nextUserId = data.user?.id ?? null
+          syncUserIsolationScope(nextUserId, { forceReset: prevUserId !== nextUserId })
           set({ session: data.session })
           await get().loadProfile()
         }
       },
 
       signOut: async () => {
+        syncUserIsolationScope(null, { forceReset: true })
         await supabase.auth.signOut()
         set({ user: null, session: null, isAdmin: false })
       },

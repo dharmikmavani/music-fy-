@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useLibraryStore } from '@/stores/libraryStore'
+import { useAuthStore } from '@/stores/authStore'
 import { usePlayerStore } from '@/stores/playerStore'
 import type { Song } from '@/types'
 import { toast } from 'react-hot-toast'
@@ -14,14 +15,21 @@ export async function fetchSignedUrl(path: string, bucket: string, expiresIn = 3
 }
 
 export function useSongs() {
+  const userId = useAuthStore((s) => s.user?.id)
   const { setSongs } = useLibraryStore()
 
   return useQuery({
-    queryKey: ['songs'],
+    queryKey: ['songs', userId || 'anon'],
+    enabled: !!userId,
     queryFn: async () => {
+      if (!userId) {
+        setSongs([])
+        return []
+      }
       const { data, error } = await supabase
         .from('songs')
         .select('*, album:albums(*)')
+        .eq('uploaded_by', userId)
         .order('created_at', { ascending: false })
       if (error) throw error
 
@@ -73,13 +81,20 @@ export function useSongSignedUrl(song: Song | null) {
 }
 
 export function useAlbums() {
+  const userId = useAuthStore((s) => s.user?.id)
   const { setAlbums } = useLibraryStore()
   return useQuery({
-    queryKey: ['albums'],
+    queryKey: ['albums', userId || 'anon'],
+    enabled: !!userId,
     queryFn: async () => {
+      if (!userId) {
+        setAlbums([])
+        return []
+      }
       const { data, error } = await supabase
         .from('albums')
         .select('*, songs(id)')
+        .eq('created_by', userId)
         .order('created_at', { ascending: false })
       if (error) throw error
       const albums = await Promise.all(
@@ -99,14 +114,17 @@ export function useAlbums() {
 }
 
 export function useAlbumDetail(albumId: string | undefined) {
+  const userId = useAuthStore((s) => s.user?.id)
   return useQuery({
-    queryKey: ['album', albumId],
+    queryKey: ['album', userId || 'anon', albumId],
+    enabled: !!albumId && !!userId,
     queryFn: async () => {
-      if (!albumId) throw new Error('No album ID')
+      if (!albumId || !userId) throw new Error('No album ID')
       const { data, error } = await supabase
         .from('albums')
         .select('*, songs(*)')
         .eq('id', albumId)
+        .eq('created_by', userId)
         .single()
       if (error) throw error
       let signed_artwork_url = data.artwork_url
@@ -114,28 +132,36 @@ export function useAlbumDetail(albumId: string | undefined) {
         try { signed_artwork_url = await fetchSignedUrl(data.artwork_path, 'album-artwork', 3600) } catch { /* noop */ }
       }
       const songs = await Promise.all(
-        (data.songs || []).map(async (song: Song) => {
-          let signed_artwork_url = song.artwork_url
-          if (song.artwork_path) {
-            try { signed_artwork_url = await fetchSignedUrl(song.artwork_path, 'album-artwork', 3600) } catch { /* noop */ }
-          }
-          return { ...song, signed_artwork_url }
-        })
+        (data.songs || [])
+          .filter((song: Song) => song.uploaded_by === userId)
+          .map(async (song: Song) => {
+            let signed_artwork_url = song.artwork_url
+            if (song.artwork_path) {
+              try { signed_artwork_url = await fetchSignedUrl(song.artwork_path, 'album-artwork', 3600) } catch { /* noop */ }
+            }
+            return { ...song, signed_artwork_url }
+          })
       )
       return { ...data, signed_artwork_url, songs }
     },
-    enabled: !!albumId,
   })
 }
 
 export function useFavourites() {
+  const userId = useAuthStore((s) => s.user?.id)
   const { setFavourites } = useLibraryStore()
   return useQuery({
-    queryKey: ['favourites'],
+    queryKey: ['favourites', userId || 'anon'],
+    enabled: !!userId,
     queryFn: async () => {
+      if (!userId) {
+        setFavourites([])
+        return []
+      }
       const { data, error } = await supabase
         .from('favourites')
         .select('*, song:songs(*, album:albums(*))')
+        .eq('user_id', userId)
         .order('created_at', { ascending: false })
       if (error) throw error
       setFavourites(data || [])
@@ -162,12 +188,16 @@ export function useToggleFavourite() {
 }
 
 export function useRecentlyPlayed() {
+  const userId = useAuthStore((s) => s.user?.id)
   return useQuery({
-    queryKey: ['recently-played'],
+    queryKey: ['recently-played', userId || 'anon'],
+    enabled: !!userId,
     queryFn: async () => {
+      if (!userId) return []
       const { data, error } = await supabase
         .from('recently_played')
         .select('*, song:songs(*, album:albums(*))')
+        .eq('user_id', userId)
         .order('played_at', { ascending: false })
         .limit(50)
       if (error) throw error
@@ -197,13 +227,20 @@ export function useRecordPlay() {
 }
 
 export function usePlaylists() {
+  const userId = useAuthStore((s) => s.user?.id)
   const { setPlaylists } = useLibraryStore()
   return useQuery({
-    queryKey: ['playlists'],
+    queryKey: ['playlists', userId || 'anon'],
+    enabled: !!userId,
     queryFn: async () => {
+      if (!userId) {
+        setPlaylists([])
+        return []
+      }
       const { data, error } = await supabase
         .from('playlists')
         .select('*, playlist_songs(id)')
+        .eq('owner_id', userId)
         .order('created_at', { ascending: false })
       if (error) throw error
       const playlists = data.map((p) => ({ ...p, song_count: p.playlist_songs?.length || 0 }))
@@ -217,17 +254,26 @@ export function useDeleteSong() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (song: Song) => {
-      if (song.file_path) {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) throw new Error('You must be signed in to delete songs')
+      if (song.file_path && !song.file_path.startsWith('http') && !song.file_path.startsWith('youtube:') && !song.file_path.startsWith('/api/')) {
         await supabase.storage.from('audio-files').remove([song.file_path])
       }
       if (song.artwork_path) {
         await supabase.storage.from('album-artwork').remove([song.artwork_path])
       }
-      const { error } = await supabase.from('songs').delete().eq('id', song.id)
+      const { error } = await supabase
+        .from('songs')
+        .delete()
+        .eq('id', song.id)
+        .eq('uploaded_by', user.id)
       if (error) throw error
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['songs'] })
+      qc.invalidateQueries({ queryKey: ['albums'] })
+      qc.invalidateQueries({ queryKey: ['favourites'] })
+      qc.invalidateQueries({ queryKey: ['recently-played'] })
       toast.success('Song deleted')
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to delete'),
@@ -274,10 +320,14 @@ export function useUpdateSong() {
         updatePayload.artwork_path = artworkPath
       }
 
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) throw new Error('You must be signed in to edit songs')
+
       const { data: updated, error } = await supabase
         .from('songs')
         .update(updatePayload)
         .eq('id', id)
+        .eq('uploaded_by', user.id)
         .select('*, album:albums(*)')
         .single()
 
